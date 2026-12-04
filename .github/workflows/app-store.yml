@@ -1,0 +1,110 @@
+name: App Store listing
+
+# Makes the App Store screenshots (iPhone 6.9", iPad 13", Apple Watch 46 mm) from demo data,
+# and with "upload" ticked fills the listing in App Store Connect. It never submits for review.
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Fill the App Store Connect listing and upload the screenshots
+        type: boolean
+        default: false
+
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - name: Pick simulators
+        id: sim
+        run: |
+          pick() {
+            xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          want=sys.argv[1:]
+          for k,v in sorted(d.items(),reverse=True):
+              for x in v:
+                  if all(w in x['name'] for w in want): print(x['udid']); sys.exit()
+          " "$@"
+          }
+          echo "phone=$(pick iPhone 'Pro Max')" >> "$GITHUB_OUTPUT"
+          echo "pad=$(pick iPad 13-inch)" >> "$GITHUB_OUTPUT"
+          echo "watch=$(pick Watch 46mm)" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build -project IranSeda.xcodeproj -scheme IranSeda \
+            -destination "id=${{ steps.sim.outputs.phone }}" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO | tee build.log | grep -E "error:|\*\* BUILD" || true
+          xcodebuild build -project IranSeda.xcodeproj -scheme IranSedaWatch \
+            -destination "id=${{ steps.sim.outputs.watch }}" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO | tee watch.log | grep -E "error:|\*\* BUILD" || true
+          test -d build/Build/Products/Debug-iphonesimulator/IranSeda.app
+          test -d build/Build/Products/Debug-watchsimulator/IranSedaWatch.app
+      - name: Capture
+        run: |
+          mkdir -p store/APP_IPHONE_67 store/APP_IPAD_PRO_3GEN_129 store/APP_WATCH_SERIES_10
+          capture() {   # udid app bundle folder screens...
+            local udid=$1 app=$2 bundle=$3 dir=$4; shift 4
+            xcrun simctl boot "$udid" || true
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+            xcrun simctl ui "$udid" appearance light || true
+            xcrun simctl install "$udid" "$app"
+            local n=1
+            for screen in "$@"; do
+              xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
+              xcrun simctl launch "$udid" "$bundle" -demo YES -screen "$screen"
+              sleep 10
+              xcrun simctl io "$udid" screenshot "store/$dir/$n-$screen.png"
+              n=$((n+1))
+            done
+            xcrun simctl shutdown "$udid" || true
+          }
+          IOS=build/Build/Products/Debug-iphonesimulator/IranSeda.app
+          capture ${{ steps.sim.outputs.phone }} $IOS com.majidkabir.iranseda APP_IPHONE_67 home radio detail player search library
+          capture ${{ steps.sim.outputs.pad }} $IOS com.majidkabir.iranseda APP_IPAD_PRO_3GEN_129 home radio detail player search library
+          capture ${{ steps.sim.outputs.watch }} build/Build/Products/Debug-watchsimulator/IranSedaWatch.app \
+            com.majidkabir.iranseda.watchkitapp APP_WATCH_SERIES_10 home radio detail player search
+          python3 -c "
+          import struct,glob
+          for f in sorted(glob.glob('store/*/*.png')):
+              w,h=struct.unpack('>II',open(f,'rb').read()[16:24]); print(f,w,h)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-shots
+          path: store
+      - name: Publish to store-shots branch
+        run: |
+          cp -r store /tmp/pub && cd /tmp/pub
+          git init -q -b store-shots
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          echo "$GITHUB_SHA" > SOURCE
+          git add -A && git commit -qm "App Store screenshots for ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" store-shots
+
+  listing:
+    needs: shots
+    if: ${{ inputs.upload }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: store-shots
+          path: store
+      - name: Fill the listing
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          echo "$ASC_KEY_P8" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+          pip3 install --quiet pyjwt cryptography
+          python3 .github/scripts/asc_listing.py store
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
