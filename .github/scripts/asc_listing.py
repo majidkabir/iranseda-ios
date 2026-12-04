@@ -130,22 +130,7 @@ def main():
 
     rating = call("GET", f"/v1/appInfos/{iid}/ageRatingDeclaration")
     if rating and rating.get("data"):
-        r = rating["data"]
-        print("Age rating fields:", json.dumps(r["attributes"]))
-        # No violence, sex, gambling, chat, ads or web browsing: every content level "NONE", every yes/no "false".
-        set_attrs = {}
-        for key, value in r["attributes"].items():
-            if key in {"kidsAgeBand", "ageRatingOverride", "ageRatingOverrideV2", "koreaAgeRatingOverride", "developerAgeRatingInfoUrl"}:
-                continue
-            if isinstance(value, bool) or (value is None and (key.startswith("is") or key in {
-                    "unrestrictedWebAccess", "gambling", "lootBox", "messagingAndChat", "parentalControls",
-                    "ageAssurance", "userGeneratedContent", "advertising", "healthOrWellnessTopics", "seventeenPlus"})):
-                set_attrs[key] = False
-            elif value is None or isinstance(value, str):
-                set_attrs[key] = "NONE"
-        call("PATCH", f"/v1/ageRatingDeclarations/{r['id']}",
-             {"data": {"type": "ageRatingDeclarations", "id": r["id"], "attributes": set_attrs}})
-        print("Age rating answered")
+        answer_age_rating(rating["data"])
 
     # Price: free.
     if call("GET", f"/v1/apps/{app_id}/appPriceSchedule", quiet=True) is None:
@@ -181,6 +166,44 @@ def main():
         print("\nProblems:")
         for p in problems:
             print(" -", p)
+
+
+# The app plays live radio and spoken-word programmes made by someone else: news can mention
+# violence, dramas can be tense, health stations talk about medicine. Mild, infrequent for those;
+# nothing else (no chat, ads, web browsing, gambling, user content or location).
+MILD = {"violenceRealistic", "matureOrSuggestiveThemes", "horrorOrFearThemes", "medicalOrTreatmentInformation"}
+SKIP = {"kidsAgeBand", "ageRatingOverride", "ageRatingOverrideV2", "koreaAgeRatingOverride",
+        "developerAgeRatingInfoUrl", "gracRatingClassificationNumber"}
+
+
+def answer_age_rating(r):
+    """Apple's form mixes yes/no and level questions and keeps adding new ones, so the
+    type of each answer is learned from Apple's own error and the request is sent again."""
+    booleans = set()
+    for _ in range(6):
+        attrs = {}
+        for key in r["attributes"]:
+            if key in SKIP:
+                continue
+            if key in booleans:
+                attrs[key] = False
+            else:
+                attrs[key] = "INFREQUENT_OR_MILD" if key in MILD else "NONE"
+        req = urllib.request.Request(f"{API}/v1/ageRatingDeclarations/{r['id']}", method="PATCH",
+                                     data=json.dumps({"data": {"type": "ageRatingDeclarations", "id": r["id"], "attributes": attrs}}).encode(),
+                                     headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req).read()
+            print("Age rating answered:", json.dumps(attrs))
+            return
+        except urllib.error.HTTPError as e:
+            errors = json.loads(e.read().decode()).get("errors", [])
+            learned = {err["source"]["pointer"].rsplit("/", 1)[-1] for err in errors
+                       if "BOOLEAN" in err.get("detail", "") and err.get("source")}
+            if not learned - booleans:
+                problems.append("Age rating: " + "; ".join(err.get("detail", "") for err in errors))
+                return
+            booleans |= learned
 
 
 def upload_screenshots(loc_id, root):
