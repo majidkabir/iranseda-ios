@@ -105,7 +105,11 @@ final class Player: ObservableObject {
             let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
             Task { @MainActor in
                 guard let self else { return }
-                self.isBuffering = waiting && self.isPlaying
+                let buffering = waiting && self.isPlaying
+                if buffering != self.isBuffering {
+                    self.isBuffering = buffering
+                    self.updateNowPlaying()
+                }
             }
         }
         setUpRemoteCommands()
@@ -220,7 +224,9 @@ final class Player: ObservableObject {
     func skip(_ delta: Double) { seek(to: position + delta) }
 
     func setRate(_ newRate: Float) {
+        if newRate != rate { Haptics.selection() }
         rate = newRate
+        av.defaultRate = newRate
         UserDefaults.standard.set(newRate, forKey: "player.rate")
         if isPlaying, !isLive { av.rate = newRate }
         updateNowPlaying()
@@ -239,6 +245,10 @@ final class Player: ObservableObject {
         liveTitle = nil
         sleep(afterMinutes: nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        // Let music or a podcast that was playing before carry on.
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
     }
 
     private func tick(_ seconds: Double) {
@@ -457,8 +467,9 @@ final class Player: ObservableObject {
             MPMediaItemPropertyTitle: title,
             MPMediaItemPropertyAlbumTitle: subtitle,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(isLive ? 1 : rate) : 0.0,
-            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            // Zero while buffering, so the lock-screen clock does not run during a stall.
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying && !isBuffering ? Double(isLive ? 1 : rate) : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(isLive ? 1 : rate),
             MPNowPlayingInfoPropertyIsLiveStream: isLive,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]

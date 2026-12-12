@@ -60,6 +60,8 @@ struct RadioView: View {
 }
 
 /// Tap plays the station live (or stops it when it is on); the (i) button opens its page.
+/// Rule across the app: stations and episodes play on tap (live radio is instant); books and
+/// series open their page; continue-listening cards resume.
 /// The same row is used in Radio and in Search.
 struct StationRow: View {
     let channel: Channel
@@ -98,6 +100,18 @@ struct StationRow: View {
             .accessibilityHint(on ? (player.isPlaying ? "پخش را متوقف می‌کند" : "پخش را ادامه می‌دهد") : "پخش زنده را شروع می‌کند")
             .accessibilityAddTraits(.startsMediaSession)
             .accessibilityAction(named: "صفحهٔ شبکه", openPage)
+
+            // The station page (schedule, programmes, archive), in sight: a quiet grey (i).
+            Button(action: openPage) {
+                Image(systemName: "info.circle")
+                    .font(.title3)
+                    .foregroundStyle(Theme.secondaryText)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .tint(Theme.secondaryText)
+            .accessibilityLabel("صفحهٔ " + channel.title)
         }
         .frame(minHeight: 52)
         .hoverEffect(.highlight)

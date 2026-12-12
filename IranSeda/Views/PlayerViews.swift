@@ -50,13 +50,20 @@ struct MiniPlayer: View {
                 player.toggle()
             } label: {
                 ZStack {
+                    // How far into the file: a thin ring around play/pause (clear of the title's descenders).
+                    if !player.isLive {
+                        Circle().stroke(.quaternary, lineWidth: 2.5).frame(width: 36, height: 36)
+                        Circle().trim(from: 0, to: max(0.01, player.progress))
+                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .frame(width: 36, height: 36)
+                    }
                     if player.isBuffering {
                         ProgressView()
                     } else {
                         Image(systemName: player.isPlaying ? (player.isLive ? "stop.fill" : "pause.fill") : "play.fill")
-                            .font(.vz(.title3))
+                            .font(.system(size: 16, weight: .bold))
                             .contentTransition(.symbolEffect(.replace))
-                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     }
                 }
                 .frame(width: 44, height: 44)
@@ -93,15 +100,6 @@ struct MiniPlayer: View {
         .background {
             if style == .floating {
                 Capsule().fill(.regularMaterial).shadow(color: .black.opacity(0.12), radius: 12, y: 4)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            // How far into the file: a hairline along the bottom, filling from the right as Persian reads.
-            if !player.isLive && !compact {
-                ProgressLine(value: player.progress)
-                    .frame(height: 2)
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 2)
             }
         }
         // Swipe up opens the player, like Apple Music.
@@ -305,10 +303,11 @@ struct NowPlayingView: View {
             .accessibilityHint(player.source == nil ? "" : "صفحهٔ آن را باز می‌کند")
 
             if let source = player.source {
+                // A plain heart beside the title, as in Music: no disc to outweigh the title.
                 FavoriteButton(item: source)
-                    .font(.vz(.title3))
+                    .font(.title2)
                     .frame(width: 44, height: 44)
-                    .modifier(GlassCircle())
+                    .contentShape(Rectangle())
             }
         }
     }
@@ -486,7 +485,7 @@ struct NowPlayingView: View {
         Menu {
             if let source = player.source {
                 Button { openSource() } label: {
-                    Label(source.kind == .channel ? "رفتن به صفحهٔ شبکه" : "رفتن به صفحهٔ آن", systemImage: "arrow.up.forward.square")
+                    Label(SavedCard.pageLabel(source.kind), systemImage: "arrow.up.forward.square")
                 }
                 let fav = library.isFavorite(source)
                 Button { library.toggleFavorite(source) } label: {
@@ -582,6 +581,7 @@ private struct LiveNowNext: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
+                if now == nil { Spacer() }
                 LiveBadge(filled: true)
                 if let now, let next, let from = Double(now.start), let to = Double(next.start), to > from {
                     TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -650,19 +650,19 @@ private struct VolumeSlider: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "speaker.fill").font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
-                .flipsForRightToLeftLayoutDirection(true)
             SystemVolume()
             Image(systemName: "speaker.wave.3.fill").font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
-                .flipsForRightToLeftLayoutDirection(true)
         }
         .accessibilityElement(children: .contain)
+        // Left to right like the scrubber above it: one direction for every slider in the player.
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 
 private struct SystemVolume: UIViewRepresentable {
     func makeUIView(context: Context) -> MPVolumeView {
         let view = MPVolumeView(frame: .zero)
-        view.semanticContentAttribute = .forceRightToLeft
+        view.semanticContentAttribute = .forceLeftToRight
         // Neutral like the scrubber: the player is coloured by its artwork only.
         view.tintColor = .label
         return view

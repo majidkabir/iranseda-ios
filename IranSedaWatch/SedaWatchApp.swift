@@ -178,7 +178,9 @@ struct NowPlayingRow: View {
                 Text(player.subtitle).font(.vz(.caption2)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
             }
             Spacer(minLength: 0)
-            Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+            // A waveform while sound plays; a dim play sign when paused (not a pause button).
+            Image(systemName: player.isPlaying ? "waveform" : "play.fill")
+                .opacity(player.isPlaying ? 1 : 0.6)
                 .waving(player.isPlaying)
                 .foregroundStyle(.white)
         }

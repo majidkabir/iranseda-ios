@@ -33,7 +33,11 @@ struct LibraryView: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("نمای کتابخانه", selection: $part) {
-                ForEach(Part.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                // Downloads in progress show as a count on their own segment, not as a red badge.
+                ForEach(Part.allCases, id: \.self) { part in
+                    Text(part == .downloads && !downloads.active.isEmpty
+                         ? part.rawValue + " (" + Format.fa(downloads.active.count) + ")" : part.rawValue).tag(part)
+                }
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, Theme.gutter)
@@ -265,25 +269,32 @@ private struct SavedRow: View {
 
     var body: some View {
         if item.kind == .channel {
-            // A station plays on tap here too, as in Radio, Search and Home; its page is a swipe or long-press away.
+            // A station plays on tap here too, as in Radio, Search and Home; (i) opens its page.
             let on = player.isOn(item)
-            AsyncButton {
-                if on { player.toggle() } else { try await Playback.play(saved: item) }
-            } label: {
-                HStack(spacing: 12) {
-                    rowContent
-                    Spacer(minLength: 0)
-                    PlayGlyph(playing: player.isPlaying, active: on)
+            HStack(spacing: 4) {
+                AsyncButton {
+                    if on { player.toggle() } else { try await Playback.play(saved: item) }
+                } label: {
+                    HStack(spacing: 12) {
+                        rowContent
+                        Spacer(minLength: 0)
+                        PlayGlyph(playing: player.isPlaying, active: on)
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : kindLabel)
-            .accessibilityAddTraits(.startsMediaSession)
-            .accessibilityAction(named: "صفحهٔ شبکه") { openPage = true }
-            .swipeActions(edge: .leading) {
-                Button { openPage = true } label: { Label("صفحهٔ شبکه", systemImage: "info.circle") }
-                    .tint(Theme.accentFill)
+                .buttonStyle(.plain)
+                .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : kindLabel)
+                .accessibilityHint(on && player.isPlaying ? "پخش را متوقف می‌کند" : "پخش زنده را شروع می‌کند")
+                .accessibilityAddTraits(.startsMediaSession)
+                .accessibilityAction(named: "صفحهٔ شبکه") { openPage = true }
+
+                Button { openPage = true } label: {
+                    Image(systemName: "info.circle").font(.title3).foregroundStyle(Theme.secondaryText)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .tint(Theme.secondaryText)
+                .accessibilityLabel("صفحهٔ " + item.title)
             }
             .contextMenu {
                 Button { openPage = true } label: { Label("صفحهٔ شبکه", systemImage: "info.circle") }
@@ -410,7 +421,7 @@ struct SettingsView: View {
             } header: {
                 Text("دانلود")
             } footer: {
-                Text("وقتی Wi‑Fi روشن است، با اینترنت همراه چیزی دانلود نمی‌شود.")
+                Text("وقتی این گزینه روشن باشد، فقط با Wi‑Fi دانلود می‌شود و از اینترنت همراه استفاده نمی‌شود.")
             }
 
             // Once shown, the rows stay after clearing (showing ۰), rather than vanishing under the finger.
@@ -436,7 +447,7 @@ struct SettingsView: View {
                         .disabled(downloads.items.isEmpty)
                     Button("پاک کردن تاریخچهٔ شنیدن", role: .destructive) { confirmHistory = true }
                         .disabled(library.recents.isEmpty)
-                    Button("پاک کردن جای توقف همهٔ پخش‌ها", role: .destructive) { confirmPositions = true }
+                    Button("پخش همه از اول", role: .destructive) { confirmPositions = true }
                 }
                 .foregroundStyle(Theme.live)
             } header: {

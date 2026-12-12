@@ -61,7 +61,7 @@ struct WatchWidgetView: View {
         .environment(\.layoutDirection, .rightToLeft)
         .widgetURL(entry?.url)
         .containerBackground(for: .widget) { Color.clear }
-        .accessibilityLabel(entry.map { ($0.isStation ? "پخش زنده " : "ادامهٔ ") + "«" + $0.title + "»" } ?? "Seda+")
+        .accessibilityLabel(entry.map { ($0.isStation ? "پخش زنده " : "ادامهٔ ") + "«" + $0.title + "»" } ?? "صدا پلاس، چیزی در حال پخش نیست")
     }
 }
 

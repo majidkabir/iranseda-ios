@@ -175,11 +175,16 @@ struct FavoriteButton: View {
             Haptics.tap()
             withAnimation(.snappy) { library.toggleFavorite(item) }
         } label: {
+            // One heart colour in both states: outline when off, filled when on.
             Image(systemName: on ? "heart.fill" : "heart")
-                .foregroundStyle(on ? Color.red : Color.accentColor)
+                .foregroundStyle(Color.red)
                 .symbolEffect(.bounce, value: on)
         }
-        .accessibilityLabel(on ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها")
+        .sensoryFeedback(.impact(weight: .light), trigger: on)
+        // VoiceOver hears the state ("selected"); the hint says what a tap does.
+        .accessibilityLabel("علاقه‌مندی")
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityHint(on ? "از علاقه‌مندی‌ها برداشته می‌شود" : "به علاقه‌مندی‌ها افزوده می‌شود")
     }
 }
 
@@ -224,9 +229,9 @@ struct VoiceLine: View {
         guard let colon = line.range(of: ": ") else { return line }
         let rest = String(line[colon.upperBound...])
         if rest.isEmpty { return "" }
-        // Several voices on a narrow card: "رضا جهانی و دیگران", whole, never cut mid-phrase.
+        // Several voices on a narrow card: "با صدای رضا جهانی و دیگران" (shrinks a little rather than cut).
         if let and = rest.range(of: " و ") {
-            return String(rest[..<and.lowerBound]) + " و دیگران"
+            return "با صدای " + String(rest[..<and.lowerBound]) + " و دیگران"
         }
         return "با صدای " + rest
     }
@@ -247,6 +252,7 @@ private struct FavoriteSwipe: ViewModifier {
                 } label: {
                     Label(on ? "برداشتن" : "افزودن", systemImage: on ? "heart.slash" : "heart")
                 }
+                .accessibilityLabel(on ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها")
                 .tint(on ? .gray : .red)
             }
         } else {

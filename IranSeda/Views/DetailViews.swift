@@ -245,7 +245,7 @@ private struct TrackRow: View {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 44, height: 44)
-                .accessibilityLabel((track.name.isEmpty ? detail.displayTitle : track.name) + "، دانلود شده")
+                .accessibilityLabel((track.name.isEmpty ? detail.displayTitle : track.name) + "، دانلودشده")
         } else if let fraction = downloads.fraction(for: track) {
             DownloadRing(fraction: fraction, title: (track.name.isEmpty ? detail.displayTitle : track.name)) { downloads.cancel(track) }
         } else if downloads.canDownload(track) {
@@ -380,7 +380,7 @@ private struct LatestEpisodes: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                Text((tab.type == "1" ? "تازه‌ترین: " : "از: ") + first.title)
+                Text((tab.type == "1" ? "تازه‌ترین قسمت: «" : "نخستین قسمت: «") + first.title + "»")
                     .font(.vz(.footnote))
                     .foregroundStyle(Theme.secondaryText)
                     .lineLimit(1)

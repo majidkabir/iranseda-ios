@@ -423,8 +423,10 @@ enum Format {
         if cal.isDateInYesterday(date) { return "دیروز" }
         let days = cal.dateComponents([.day], from: cal.startOfDay(for: date), to: cal.startOfDay(for: Date())).day ?? 0
         if days < 7 { return fa(days) + " روز پیش" }
+        if days < 14 { return "هفتهٔ پیش" }
         if days < 30 { return fa(days / 7) + " هفته پیش" }
-        return fa(max(days / 30, 1)) + " ماه پیش"
+        if days < 60 { return "ماه پیش" }
+        return fa(days / 30) + " ماه پیش"
     }
 
     static func time(epochMs: String) -> String {

@@ -45,7 +45,7 @@ struct HomeView: View {
 
                 if !national.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "رادیو زنده", more: "همه", action: { nav.tab = .radio }) { EmptyView() }
+                        SectionHeader(title: "رادیو زنده", more: "همه") { RadioView() }
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 16) {
                                 ForEach(national) { channel in
@@ -182,6 +182,7 @@ struct SavedCard: View {
                         AsyncButton { try await play(on: on) } label: {
                             Image(systemName: on && player.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.vz(.caption, .bold))
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                 .foregroundStyle(.black)
                                 .contentTransition(.symbolEffect(.replace))
                                 .frame(width: 30, height: 30)
@@ -214,7 +215,7 @@ struct SavedCard: View {
         .frame(width: size, alignment: .leading)
         .hoverEffect(.lift)
         .contextMenu {
-            Button(action: openPage) { Label("رفتن به صفحهٔ آن", systemImage: "arrow.up.forward.square") }
+            Button(action: openPage) { Label(Self.pageLabel(item.kind), systemImage: "arrow.up.forward.square") }
             let fav = library.isFavorite(item)
             Button { library.toggleFavorite(item) } label: {
                 Label(fav ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها", systemImage: fav ? "heart.slash" : "heart")
@@ -232,8 +233,16 @@ struct SavedCard: View {
         .accessibilityAction {
             if item.kind == .home { openPage() } else { Task { try? await play(on: on) } }
         }
-        .accessibilityAction(named: "رفتن به صفحهٔ آن", openPage)
+        .accessibilityAction(named: Self.pageLabel(item.kind), openPage)
         .accessibilityAction(named: "حذف از ادامهٔ شنیدن") { library.removeRecent(item) }
+    }
+
+    static func pageLabel(_ kind: SavedItem.Kind) -> String {
+        switch kind {
+        case .channel: return "رفتن به صفحهٔ شبکه"
+        case .home: return "رفتن به صفحهٔ سریال"
+        case .detail, .play: return "رفتن به صفحهٔ کتاب یا برنامه"
+        }
     }
 
     private func play(on: Bool) async throws {

@@ -161,7 +161,7 @@ private struct StationRow: View {
             }
         }
         .swipeActions(edge: .trailing) {
-            Button { openPage() } label: { Label("برنامه‌ها", systemImage: "list.bullet") }
+            Button { openPage() } label: { Label("صفحهٔ شبکه", systemImage: "info.circle") }
                 .tint(.blue)
             Button {
                 Haptics.tap()
@@ -373,7 +373,7 @@ struct HubsScreen: View {
                 }
             }
         }
-        .watchTitle("کتاب و پادکست")
+        .navigationTitle("کتاب‌ها")
     }
 }
 
@@ -992,13 +992,13 @@ struct WatchSettings: View {
     var body: some View {
         List {
             Section {
-                Toggle("پخش از بلندگوی ساعت", isOn: $speaker)
+                Toggle("بلندگوی ساعت", isOn: $speaker)
                     .onChange(of: speaker) { _, _ in player.configureWatchSession() }
             } footer: {
-                Text("خاموش: صدا به هدفون یا بلندگوی بلوتوثی می‌رود.")
+                Text("اگر خاموش باشد، صدا به هدفون یا بلندگوی بلوتوث می‌رود.")
             }
-            Section("سرعت پخش") {
-                Picker("سرعت", selection: Binding(get: { player.rate }, set: { player.setRate($0) })) {
+            Section {
+                Picker("سرعت پخش", selection: Binding(get: { player.rate }, set: { player.setRate($0) })) {
                     ForEach(Player.speeds, id: \.self) { speed in
                         Text(Format.fa(speed == 1 ? "1" : String(format: "%g", speed)).replacingOccurrences(of: ".", with: "٫") + "×").tag(speed)
                     }
@@ -1027,8 +1027,8 @@ struct WatchSettings: View {
 
 extension View {
     /// Titles from the service can be long; on the watch a long one runs into the clock.
-    /// Short ones show; long ones are left out (the page shows its name in its first row).
     func watchTitle(_ title: String) -> some View {
-        navigationTitle(title.count <= 11 ? title : "")
+        // A long one is shortened rather than dropped, so every page keeps a name.
+        navigationTitle(title.count <= 11 ? title : String(title.prefix(10)).trimmingCharacters(in: .whitespaces) + "…")
     }
 }

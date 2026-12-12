@@ -170,8 +170,7 @@ struct RootView: View {
                 Tab("کتابخانه", systemImage: "books.vertical.fill", value: RootTab.library) {
                     page(.library) { LibraryView() }
                 }
-                // Downloads in progress, at a glance from any tab.
-                .badge(downloads.active.count)
+
                 // On iPad the sidebar lists every collection; on iPhone they stay on Home.
                 if !hubs.isEmpty && sizeClass == .regular {
                     TabSection("کتاب، پادکست و بیشتر") {
@@ -236,7 +235,7 @@ struct RootView: View {
         case "hub": return AnyView(HubLoader())
         case "detail": return AnyView(DetailView(url: Demo.isOn ? "/book/Details/?g=1" : "/book/Details/?VALID=TRUE&g=730197"))
         case "serial": return AnyView(HomeInfoView(url: "/book/serialhome/?p=1", title: "قصه‌های جزیره"))
-        case "episodes": return AnyView(EpisodesView(url: "/radio/programArchiveList/?ch=12", title: "قسمت‌ها"))
+        case "episodes": return AnyView(EpisodesView(url: "/radio/programArchiveList/?ch=12", title: "شب‌های تهران"))
         default: return nil
         }
     }

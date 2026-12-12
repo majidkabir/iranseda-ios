@@ -11,6 +11,8 @@ enum ControlActions {
 /// Control Center, Lock Screen and Action button: carry on with the last book or station.
 struct ResumeControlIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "ادامهٔ شنیدن"
+    /// Only for the control and widget: Shortcuts already lists the app's own "ادامهٔ شنیدن".
+    static let isDiscoverable = false
     static let description = IntentDescription("آخرین کتاب یا شبکه را از همان‌جا که مانده بود پخش می‌کند.")
 
     @MainActor
@@ -23,6 +25,7 @@ struct ResumeControlIntent: AudioPlaybackIntent {
 /// Play or pause whatever is loaded (or carry on with the last item when nothing is).
 struct TogglePlaybackIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "پخش یا مکث"
+    static let isDiscoverable = false
 
     @MainActor
     func perform() async throws -> some IntentResult {

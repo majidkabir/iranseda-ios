@@ -63,13 +63,16 @@ enum Theme {
     #endif
 }
 
+/// Haptics for moments that matter only. Ordinary taps stay silent, as in Music and Podcasts;
+/// `tap()` is kept as a no-op so call sites read as intent without buzzing.
 enum Haptics {
+    static func tap() {}
     #if os(watchOS)
-    static func tap() { WKInterfaceDevice.current().play(.click) }
     static func success() { WKInterfaceDevice.current().play(.success) }
+    static func selection() { WKInterfaceDevice.current().play(.click) }
     #else
-    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
     static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+    static func selection() { UISelectionFeedbackGenerator().selectionChanged() }
     #endif
 }
 
@@ -397,7 +400,8 @@ struct SoftButtonStyle: ButtonStyle {
     }
 }
 
-/// A thin progress bar that fills in the reading direction.
+/// A thin progress bar. Time runs left to right everywhere in the app, like the transport row,
+/// the player's scrubber, the lock screen and CarPlay, so every timeline fills from the left.
 struct ProgressLine: View {
     let value: Double
     var fill: Color = .accentColor
@@ -408,6 +412,7 @@ struct ProgressLine: View {
                 Capsule().fill(fill).frame(width: max(2, geo.size.width * min(max(value, 0), 1)))
             }
         }
+        .environment(\.layoutDirection, .leftToRight)
         .accessibilityHidden(true)
     }
 }

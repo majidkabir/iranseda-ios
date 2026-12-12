@@ -14,6 +14,10 @@ struct PlayerScreen: View {
                 NowPlayingView()
             }
             PlayerControls()
+                // The item's own colour behind the controls, not whatever screen is underneath.
+                .containerBackground(Theme.tint(for: player.album?.displayTitle ?? "",
+                                                symbol: player.isLive ? "dot.radiowaves.left.and.right" : "headphones").gradient,
+                                     for: .tabView)
             PlayerOptions()
         }
         .tabViewStyle(.verticalPage)
@@ -43,6 +47,13 @@ private struct PlayerControls: View {
                         .accessibilityElement()
                         .accessibilityLabel("موقعیت پخش")
                         .accessibilityValue(Format.spoken(player.position) + " از " + Format.spoken(player.duration))
+                        .accessibilityAdjustableAction { direction in
+                            switch direction {
+                            case .increment: player.skip(15)
+                            case .decrement: player.skip(-15)
+                            @unknown default: break
+                            }
+                        }
                     HStack {
                         Text(Format.clock(player.position))
                         Spacer()
@@ -77,7 +88,7 @@ private struct PlayerControls: View {
                     control("backward.end.fill", label: "بخش قبلی") { player.previous() }
                         .disabled(!player.hasPrevious)
                     Spacer()
-                    Text(Format.fa(player.index + 1) + " از " + Format.fa(player.album?.items.count ?? 0))
+                    Text("بخش " + Format.fa(player.index + 1) + " از " + Format.fa(player.album?.items.count ?? 0))
                         .font(.vz(.caption2))
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -89,7 +100,7 @@ private struct PlayerControls: View {
         }
         .padding(.horizontal, 4)
         // Clear of the sheet's close button, which sits in the top corner.
-        .padding(.top, 38)
+        .padding(.top, 28)
         // Clear of the page dots on the right edge (leading in right-to-left).
         .padding(.leading, 12)
         .padding(.trailing, 4)
@@ -142,7 +153,7 @@ private struct PlayerControls: View {
             ZStack {
                 Image(systemName: forward ? "goforward" : "gobackward")
                     .font(.system(size: min(skipSize, 34)))
-                Text("۱۵").font(.system(size: max(min(skipSize, 34) * 0.36, 11), weight: .bold)).offset(y: 1)
+                Text("۱۵").font(.custom("Vazirmatn-Bold", fixedSize: max(min(skipSize, 34) * 0.36, 11))).offset(y: 1)
             }
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
