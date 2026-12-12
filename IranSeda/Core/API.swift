@@ -75,16 +75,18 @@ enum API {
 
     private static let joins: [(String, String)] = [
         // word + plural / comparative suffix
-        ("(\\p{Arabic}) (ها|های|هایی|هایم|هایت|هایش|هایمان|هایتان|هایشان|تر|ترین)(?=$|[^\\p{Arabic}])", "$1\u{200C}$2"),
+        // ("تر" / "ترین" are left alone: "شعر تر" is two words.)
+        ("(\\p{Arabic}) (ها|های|هایی|هایم|هایت|هایش|هایمان|هایتان|هایشان)(?=$|[^\\p{Arabic}])", "$1\u{200C}$2"),
         // compound halves written apart: دسته بندی، سرمایه گذاری، حسن زاده، احمدی نژاد
         ("(\\p{Arabic}) (بندی|بندها|گذاری|گذار|نژاد|زاده|پذیر|ناپذیر|پذیری)(?=$|[^\\p{Arabic}])", "$1\u{200C}$2"),
         // verb prefixes
-        ("(^|[^\\p{Arabic}])(ن?می) (?=\\p{Arabic})", "$1$2\u{200C}"),
+        // only before a word with a verb ending, so "می خور" (wine, in poetry) stays as written
+        ("(^|[^\\p{Arabic}])(ن?می) (?=\\p{Arabic}+(?:م|ی|د|یم|ید|ند)(?:$|[^\\p{Arabic}]))", "$1$2\u{200C}"),
         // "کلام(سنتی" → "کلام (سنتی", "(تکرار)صبح" → "(تکرار) صبح"
         ("(\\p{Arabic})\\(", "$1 ("),
         ("\\)(\\p{Arabic})", ") $1"),
-        // "بی کلام" → "بی‌کلام"
-        ("(^|[^\\p{Arabic}])(بی) (?=\\p{Arabic}{2})", "$1$2\u{200C}"),
+        // ezafe written as "ه‌ی" → "هٔ", the app's own style
+        ("ه\u{200C}ی(?=$|[^\\p{Arabic}])", "هٔ"),
     ]
 
     static func tidyText(_ text: String) -> String {

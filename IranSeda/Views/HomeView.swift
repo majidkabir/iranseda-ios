@@ -204,7 +204,7 @@ struct SavedCard: View {
             Button(action: openPage) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).font(.vz(.subheadline, .semibold)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                    Text(caption).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    Text(caption).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 .frame(width: size, alignment: .leading)
                 .contentShape(Rectangle())
@@ -214,7 +214,7 @@ struct SavedCard: View {
         .frame(width: size, alignment: .leading)
         .hoverEffect(.lift)
         .contextMenu {
-            Button(action: openPage) { Label("رفتن به صفحهٔ کتاب", systemImage: "arrow.up.forward.square") }
+            Button(action: openPage) { Label("رفتن به صفحهٔ آن", systemImage: "arrow.up.forward.square") }
             let fav = library.isFavorite(item)
             Button { library.toggleFavorite(item) } label: {
                 Label(fav ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها", systemImage: fav ? "heart.slash" : "heart")
@@ -232,7 +232,7 @@ struct SavedCard: View {
         .accessibilityAction {
             if item.kind == .home { openPage() } else { Task { try? await play(on: on) } }
         }
-        .accessibilityAction(named: "رفتن به صفحهٔ کتاب", openPage)
+        .accessibilityAction(named: "رفتن به صفحهٔ آن", openPage)
         .accessibilityAction(named: "حذف از ادامهٔ شنیدن") { library.removeRecent(item) }
     }
 
@@ -257,10 +257,11 @@ private struct StationBubble: View {
 
     var body: some View {
         let on = player.isOn(channel: channel.id)
-        AsyncButton {
-            if on { player.toggle() } else { try await Playback.playLive(channel) }
-        } label: {
-            VStack(spacing: 8) {
+        // The circle plays; the name under it opens the station page (as continue cards do).
+        VStack(spacing: 8) {
+            AsyncButton {
+                if on { player.toggle() } else { try await Playback.playLive(channel) }
+            } label: {
                 Artwork(link: channel.logo, title: "", symbol: "dot.radiowaves.left.and.right", fit: true)
                     .frame(width: size, height: size)
                     .clipShape(Circle())
@@ -274,11 +275,11 @@ private struct StationBubble: View {
                         // A play badge on every station says "tap plays"; it turns into the waveform when on.
                         if !on {
                             Image(systemName: "play.fill")
-                                .font(.system(size: 9, weight: .bold))
+                                .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(Color.accentColor)
-                                .frame(width: 22, height: 22)
-                                .background(Color(.systemBackground), in: Circle())
-                                .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 1))
+                                .frame(width: 26, height: 26)
+                                .background(Color(.secondarySystemGroupedBackground), in: Circle())
+                                .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.5), lineWidth: 1.5))
                         } else {
                             Image(systemName: player.isPlaying ? "waveform" : "play.fill")
                                 .font(.vz(.caption2, .bold))
@@ -289,13 +290,18 @@ private struct StationBubble: View {
                                 .overlay(Circle().strokeBorder(Color(.systemGroupedBackground), lineWidth: 2))
                         }
                     }
+            }
+            .buttonStyle(.plain)
+            Button(action: openPage) {
                 Text(channel.title.replacingOccurrences(of: "رادیو ", with: ""))
                     .font(.vz(.footnote, .semibold))
                     .lineLimit(1)
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
             }
-            .frame(width: size + 12)
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+        .frame(width: size + 12)
         .hoverEffect(.lift)
         .contextMenu {
             Button(action: openPage) { Label("صفحهٔ شبکه", systemImage: "info.circle") }
@@ -305,10 +311,15 @@ private struct StationBubble: View {
                 Label(fav ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها", systemImage: fav ? "heart.slash" : "heart")
             }
         }
-        .accessibilityElement(children: .combine)
+        // VoiceOver: one element; its default action plays, the page is a named action.
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            Task { if on { player.toggle() } else { try? await Playback.playLive(channel) } }
+        }
         .accessibilityLabel(channel.title)
-        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : "")
-        .accessibilityHint(on ? "پخش را متوقف می‌کند" : "پخش زنده را شروع می‌کند")
+        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : Format.dropLiveTag(channel.name))
+        .accessibilityHint(on ? (player.isPlaying ? "پخش را متوقف می‌کند" : "پخش را ادامه می‌دهد") : "پخش زنده را شروع می‌کند")
         .accessibilityAddTraits(.startsMediaSession)
         .accessibilityAction(named: "صفحهٔ شبکه", openPage)
     }
@@ -347,6 +358,7 @@ struct HubTile: View {
         HStack(spacing: 12) {
             if let symbol = hub.symbol {
                 Image(systemName: symbol)
+                    .accessibilityHidden(true)
                     .font(.vz(.title3))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
@@ -529,7 +541,7 @@ private struct FeedContent: View {
                     // The end of a plain list: say so, with the count, so it is clear nothing is missing.
                     Text("پایان فهرست، " + Format.fa(only.boxes.count) + " مورد")
                         .font(.vz(.footnote))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondaryText)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
@@ -671,9 +683,11 @@ private struct BoxCard: View {
     let box: FeedBox
     let circle: Bool
     var banner = false
+    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
 
     var body: some View {
-        let size: CGFloat = banner ? 288 : (circle ? 96 : 132)
+        // Cards grow with the text size (capped), so titles are not cut at large sizes.
+        let size: CGFloat = banner ? 288 : min((circle ? 96 : 132) * scale, circle ? 160 : 220)
         VStack(alignment: circle ? .center : .leading, spacing: 6) {
             // The title is printed under the card, so the placeholder art does not repeat it.
             Artwork(link: box.image, title: "", symbol: circle ? "person.fill" : (box.URLType == "9" ? "headphones" : "rectangle.stack.fill"))
@@ -686,7 +700,7 @@ private struct BoxCard: View {
                     .multilineTextAlignment(circle ? .center : .leading)
             }
             if !box.subtitle.isEmpty {
-                Text(box.subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                Text(box.subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
             }
             if !circle && !banner {
                 VoiceLine(urlType: box.URLType, link: box.URL, reserveSpace: true)
@@ -710,12 +724,13 @@ private struct BoxRow: View {
                 Text(box.title).font(.vz(.body, .medium)).lineLimit(2)
                 let meta = [box.subtitle, Format.length(seconds: (Double(box.duration) ?? 0) / 1000)].filter { !$0.isEmpty }.joined(separator: "، ")
                 if !meta.isEmpty {
-                    Text(meta).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(meta).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
                 }
                 VoiceLine(urlType: box.URLType, link: box.URL)
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.forward").font(.vz(.caption, .bold)).foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
         }
         .padding(.vertical, 8)
         .contentShape(Rectangle())

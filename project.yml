@@ -76,6 +76,8 @@ targets:
       - IranSedaWidget
       - Shared
       - SharedIntents
+      - path: IranSeda/Resources/Fonts
+        buildPhase: resources
     entitlements:
       path: IranSedaWidget/IranSedaWidget.entitlements
       properties:
@@ -83,6 +85,7 @@ targets:
     info:
       path: IranSedaWidget/Info.plist
       properties:
+        UIAppFonts: [Vazirmatn-Regular.ttf, Vazirmatn-Medium.ttf, Vazirmatn-SemiBold.ttf, Vazirmatn-Bold.ttf, Vazirmatn-ExtraBold.ttf]
         CFBundleDisplayName: Seda+
         CFBundleLocalizations: [fa]
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -105,6 +108,8 @@ targets:
         excludes: [CarPlay.swift, Shortcuts.swift]
       - path: IranSeda/UI/Common.swift
       - Shared
+      - path: IranSeda/Resources/Fonts
+        buildPhase: resources
     dependencies:
       - target: IranSedaWatchWidget
     entitlements:
@@ -115,6 +120,7 @@ targets:
     info:
       path: IranSedaWatch/Info.plist
       properties:
+        UIAppFonts: [Vazirmatn-Regular.ttf, Vazirmatn-Medium.ttf, Vazirmatn-SemiBold.ttf, Vazirmatn-Bold.ttf, Vazirmatn-ExtraBold.ttf]
         CFBundleDisplayName: Seda+
         CFBundleLocalizations: [fa]
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -144,6 +150,8 @@ targets:
     sources:
       - IranSedaWatchWidget
       - Shared
+      - path: IranSeda/Resources/Fonts
+        buildPhase: resources
     entitlements:
       path: IranSedaWatchWidget/IranSedaWatchWidget.entitlements
       properties:
@@ -151,6 +159,7 @@ targets:
     info:
       path: IranSedaWatchWidget/Info.plist
       properties:
+        UIAppFonts: [Vazirmatn-Regular.ttf, Vazirmatn-Medium.ttf, Vazirmatn-SemiBold.ttf, Vazirmatn-Bold.ttf, Vazirmatn-ExtraBold.ttf]
         CFBundleDisplayName: Seda+
         CFBundleLocalizations: [fa]
         CFBundleShortVersionString: $(MARKETING_VERSION)

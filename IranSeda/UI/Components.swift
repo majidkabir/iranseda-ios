@@ -1,52 +1,6 @@
 import AVKit
 import SwiftUI
 
-/// Vazirmatn, an open-source Persian face, for headings only; body text stays in the system font.
-extension Font {
-    static func display(_ style: Font.TextStyle, heavy: Bool = false) -> Font {
-        let size: CGFloat
-        switch style {
-        case .largeTitle: size = 34
-        case .title: size = 28
-        case .title2: size = 23
-        case .title3: size = 21
-        case .headline: size = 18
-        default: size = 17
-        }
-        return .custom(heavy ? "Vazirmatn-ExtraBold" : "Vazirmatn-Bold", size: size, relativeTo: style)
-    }
-
-    /// Body text in Vazirmatn, the same face as the headings, scaling with Dynamic Type.
-    /// One Persian typeface across the app instead of Vazirmatn headings over SF Arabic text.
-    static func vz(_ style: Font.TextStyle, _ weight: Font.Weight? = nil) -> Font {
-        let size: CGFloat
-        var w = weight
-        switch style {
-        case .largeTitle: size = 34
-        case .title: size = 28
-        case .title2: size = 22
-        case .title3: size = 20
-        case .headline: size = 17; w = w ?? .semibold
-        case .subheadline: size = 15
-        case .callout: size = 16
-        // Persian at 11–12 pt is hard to read: the small styles are a point larger than SF's.
-        case .footnote: size = 14
-        case .caption: size = 13
-        case .caption2: size = 12
-        default: size = 17
-        }
-        let face: String
-        switch w ?? .regular {
-        case .medium: face = "Vazirmatn-Medium"
-        case .semibold: face = "Vazirmatn-SemiBold"
-        case .bold: face = "Vazirmatn-Bold"
-        case .heavy, .black: face = "Vazirmatn-ExtraBold"
-        default: face = "Vazirmatn-Regular"
-        }
-        return .custom(face, size: size, relativeTo: style)
-    }
-}
-
 enum Typography {
     /// Navigation bar titles in Vazirmatn, scaled with the user's text size.
     static func apply() {
@@ -55,6 +9,18 @@ enum Typography {
         }
         if let inline = UIFont(name: "Vazirmatn-Bold", size: 17) {
             UINavigationBar.appearance().titleTextAttributes = [.font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: inline)]
+        }
+        // System controls that draw their own text: segmented pickers, tab bar, search field.
+        if let normal = UIFont(name: "Vazirmatn-Medium", size: 14), let selected = UIFont(name: "Vazirmatn-SemiBold", size: 14) {
+            let metrics = UIFontMetrics(forTextStyle: .subheadline)
+            UISegmentedControl.appearance().setTitleTextAttributes([.font: metrics.scaledFont(for: normal)], for: .normal)
+            UISegmentedControl.appearance().setTitleTextAttributes([.font: metrics.scaledFont(for: selected)], for: .selected)
+        }
+        if let tab = UIFont(name: "Vazirmatn-Medium", size: 10) {
+            UITabBarItem.appearance().setTitleTextAttributes([.font: tab], for: .normal)
+        }
+        if let field = UIFont(name: "Vazirmatn-Regular", size: 17) {
+            UISearchTextField.appearance().font = UIFontMetrics(forTextStyle: .body).scaledFont(for: field)
         }
     }
 }
@@ -235,7 +201,7 @@ struct VoiceLine: View {
                 if !shown.isEmpty {
                     Text(shown)
                         .font(.vz(.caption))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondaryText)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .transition(.opacity)
@@ -256,8 +222,13 @@ struct VoiceLine: View {
 
     static func compact(_ line: String) -> String {
         guard let colon = line.range(of: ": ") else { return line }
-        let names = String(line[colon.upperBound...])
-        return names.isEmpty ? "" : "با صدای " + names
+        let rest = String(line[colon.upperBound...])
+        if rest.isEmpty { return "" }
+        // Several voices on a narrow card: "رضا جهانی و دیگران", whole, never cut mid-phrase.
+        if let and = rest.range(of: " و ") {
+            return String(rest[..<and.lowerBound]) + " و دیگران"
+        }
+        return "با صدای " + rest
     }
 }
 
@@ -274,7 +245,7 @@ private struct FavoriteSwipe: ViewModifier {
                     Haptics.tap()
                     library.toggleFavorite(item)
                 } label: {
-                    Label(on ? "حذف از علاقه‌مندی‌ها" : "علاقه‌مندی", systemImage: on ? "heart.slash" : "heart")
+                    Label(on ? "برداشتن" : "افزودن", systemImage: on ? "heart.slash" : "heart")
                 }
                 .tint(on ? .gray : .red)
             }
@@ -322,10 +293,11 @@ struct DownloadRing: View {
     }
 }
 
-/// Tab roots: a large title (on iPad the floating tab bar hides an inline one).
+/// Tab roots: a large title. On iPad the floating tab bar hides inline titles, so it is a full large title there.
 struct AdaptiveLargeTitle: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     func body(content: Content) -> some View {
-        content.toolbarTitleDisplayMode(.inlineLarge)
+        content.toolbarTitleDisplayMode(sizeClass == .regular ? .large : .inlineLarge)
     }
 }
 

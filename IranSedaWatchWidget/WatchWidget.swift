@@ -37,22 +37,22 @@ struct WatchWidgetView: View {
             case .accessoryCircular:
                 ZStack {
                     AccessoryWidgetBackground()
-                    Image(systemName: symbol).font(.title3.weight(.semibold))
+                    Image(systemName: symbol).font(.vz(.title3, .semibold))
                 }
             case .accessoryCorner:
                 Image(systemName: symbol)
-                    .font(.title3.weight(.semibold))
+                    .font(.vz(.title3, .semibold))
                     .widgetLabel { Text(entry?.title ?? "Seda+") }
             case .accessoryInline:
                 Label(entry?.title ?? "Seda+", systemImage: symbol)
             default:
                 VStack(alignment: .leading, spacing: 1) {
                     Label(entry?.isStation == true ? "پخش زنده" : "ادامهٔ شنیدن", systemImage: symbol)
-                        .font(.caption2.weight(.semibold))
+                        .font(.vz(.caption2, .semibold))
                         .widgetAccentable()
-                    Text(entry?.title ?? "چیزی پخش کنید").font(.headline).lineLimit(1)
+                    Text(entry?.title ?? "چیزی پخش کنید").font(.vz(.headline)).lineLimit(1)
                     if let subtitle = entry?.subtitle, !subtitle.isEmpty {
-                        Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(subtitle).font(.vz(.caption2)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

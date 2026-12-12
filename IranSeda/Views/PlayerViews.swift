@@ -10,6 +10,7 @@ struct MiniPlayer: View {
     let open: () -> Void
     @EnvironmentObject private var player: Player
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         HStack(spacing: 10) {
@@ -29,7 +30,7 @@ struct MiniPlayer: View {
                         } else if player.isLive {
                             LiveBadge(compact: true)
                         } else if !typeSize.isAccessibilitySize {
-                            Text(player.subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(player.subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 0)
@@ -55,6 +56,7 @@ struct MiniPlayer: View {
                         Image(systemName: player.isPlaying ? (player.isLive ? "stop.fill" : "pause.fill") : "play.fill")
                             .font(.vz(.title3))
                             .contentTransition(.symbolEffect(.replace))
+                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     }
                 }
                 .frame(width: 44, height: 44)
@@ -68,7 +70,7 @@ struct MiniPlayer: View {
                       systemImage: player.isPlaying ? (player.isLive ? "stop.fill" : "pause.fill") : "play.fill")
             }
 
-            if !player.isLive && !compact {
+            if !player.isLive && !compact && !typeSize.isAccessibilitySize {
                 Button {
                     Haptics.tap()
                     player.skip(15)
@@ -82,8 +84,8 @@ struct MiniPlayer: View {
                 .accessibilityShowsLargeContentViewer { Label("۱۵ ثانیه جلو", systemImage: "goforward.15") }
             }
         }
-        // The floating capsule stays a comfortable width; the tab-bar accessory spans its bar.
-        .frame(maxWidth: style == .floating ? 620 : .infinity)
+        // A comfortable width with the controls next to the title, also in iPad's wide accessory.
+        .frame(maxWidth: style == .floating || sizeClass == .regular ? 620 : .infinity)
         .frame(maxWidth: .infinity)
         .padding(.leading, style == .accessory ? 10 : 8)
         .padding(.trailing, 4)
@@ -95,7 +97,7 @@ struct MiniPlayer: View {
         }
         .overlay(alignment: .bottom) {
             // How far into the file: a hairline along the bottom, filling from the right as Persian reads.
-            if !player.isLive && style == .floating {
+            if !player.isLive && !compact {
                 ProgressLine(value: player.progress)
                     .frame(height: 2)
                     .padding(.horizontal, 22)
@@ -135,27 +137,6 @@ struct RowProgress: View {
 }
 
 
-/// "● زنده" with a gently pulsing dot.
-struct LiveBadge: View {
-    var compact = false
-    /// White on red, for tinted backgrounds where red text would not stand out.
-    var filled = false
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "circle.fill")
-                .font(.system(size: compact ? 7 : 8))
-                .pulsing()
-            Text("زنده")
-        }
-        .font(.vz(compact ? .caption : .subheadline, .bold))
-        .foregroundStyle(filled ? Color.white : Theme.live)
-        .padding(.horizontal, filled ? 8 : 0)
-        .padding(.vertical, filled ? 3 : 0)
-        .background { if filled { Capsule().fill(Theme.liveFill) } }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("پخش زنده")
-    }
-}
 
 struct NowPlayingView: View {
     @EnvironmentObject private var player: Player
@@ -210,16 +191,17 @@ struct NowPlayingView: View {
                             .padding(.vertical, 12)
                         }
                     } else {
-                        let side = sizeClass == .regular ? min(geo.size.width - 96, geo.size.height * 0.45, 560)
-                                                         : min(geo.size.width - 48, geo.size.height * 0.45, 360)
+                        let regular = sizeClass == .regular
+                        let side = regular ? min(geo.size.width - 96, geo.size.height * 0.52, 640)
+                                           : min(geo.size.width - 48, geo.size.height * 0.45, 360)
                         VStack(spacing: 0) {
                             Spacer(minLength: 8).frame(maxHeight: 24)
                             artwork(max: side)
-                            Spacer(minLength: 20)
+                            if regular { Spacer().frame(height: 32) } else { Spacer(minLength: 20) }
                             controls.padding(.horizontal, 24).padding(.bottom, 10)
                             Spacer(minLength: 0).frame(maxHeight: 24)
                         }
-                        .frame(maxWidth: sizeClass == .regular ? 560 : .infinity)
+                        .frame(maxWidth: sizeClass == .regular ? 640 : .infinity)
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
@@ -227,18 +209,16 @@ struct NowPlayingView: View {
             .background { background.ignoresSafeArea() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { moreMenu }
-                // Full screen on iPad has no sheet grabber: a close button instead.
-                if sizeClass == .regular {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { dismiss() } label: {
-                            Image(systemName: "chevron.down").font(.vz(.body, .semibold))
-                                .frame(width: 44, height: 44)
-                                .modifier(GlassCircle(inToolbar: true))
-                        }
-                        .tint(.primary)
-                        .keyboardShortcut(.escape, modifiers: [])
-                        .accessibilityLabel("بستن پخش‌کننده")
+                // Full screen has no sheet grabber: a close button (swipe down also closes it).
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.down").font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .modifier(GlassCircle(inToolbar: true))
                     }
+                    .tint(.primary)
+                    .keyboardShortcut(.escape, modifiers: [])
+                    .accessibilityLabel("بستن پخش‌کننده")
                 }
             }
             .sheet(isPresented: $showQueue) { QueueView().presentationDetents([.medium, .large]) }
@@ -295,8 +275,8 @@ struct NowPlayingView: View {
     /// Title and where it comes from. Tapping either opens that book or station.
     private var header: some View {
         let big = typeSize.isAccessibilitySize
-        let layout = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
-        return layout {
+        // The heart stays beside the title at every text size.
+        return HStack(alignment: big ? .top : .center, spacing: 12) {
             Button {
                 openSource()
             } label: {
@@ -311,6 +291,7 @@ struct NowPlayingView: View {
                             .lineLimit(big ? 2 : 1)
                         if player.source != nil {
                             Image(systemName: "chevron.forward").font(.vz(.caption2, .bold))
+                                .accessibilityHidden(true)
                         }
                     }
                     .font(.vz(.subheadline))
@@ -356,7 +337,7 @@ struct NowPlayingView: View {
                 @unknown default: break
                 }
             }
-            // Elapsed time on the right, where the bar starts in a right-to-left layout.
+            // Elapsed on the left, remaining on the right: one timeline with the transport row below.
             HStack {
                 Text(Format.clock(shown))
                 Spacer()
@@ -371,9 +352,12 @@ struct NowPlayingView: View {
                 }
                 Text("−" + Format.clock(max(player.duration - shown, 0) / Double(player.rate)))
             }
-            .font(.vz(.footnote, .medium).monospacedDigit())
+            .font(.vz(.footnote, .medium))
             .foregroundStyle(.primary.opacity(0.7))
         }
+        // The timeline runs left to right like the transport row, the lock screen and CarPlay:
+        // ↺۱۵ moves the knob left, ↻۱۵ moves it right.
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     private var transport: some View {
@@ -502,7 +486,7 @@ struct NowPlayingView: View {
         Menu {
             if let source = player.source {
                 Button { openSource() } label: {
-                    Label(source.kind == .channel ? "رفتن به صفحهٔ شبکه" : "رفتن به صفحهٔ کتاب", systemImage: "arrow.up.forward.square")
+                    Label(source.kind == .channel ? "رفتن به صفحهٔ شبکه" : "رفتن به صفحهٔ آن", systemImage: "arrow.up.forward.square")
                 }
                 let fav = library.isFavorite(source)
                 Button { library.toggleFavorite(source) } label: {
@@ -549,10 +533,11 @@ struct NowPlayingView: View {
                 if let symbol {
                     Image(systemName: symbol).font(.system(size: min(optionSize, 34)))
                 } else {
-                    Text(text ?? "").font(.custom("Vazirmatn-SemiBold", size: min(optionSize, 34) * 0.86, relativeTo: .title3))
+                    // Already scaled by @ScaledMetric: a fixed size, not scaled twice.
+                    Text(text ?? "").font(.custom("Vazirmatn-SemiBold", fixedSize: min(optionSize, 34) * 0.86))
                 }
             }
-            .frame(minHeight: 28)
+            .frame(height: min(optionSize, 34) + 6)
             Text(caption).font(.vz(sizeClass == .regular ? .subheadline : .footnote)).foregroundStyle(.primary.opacity(0.7))
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.center)
         }
@@ -613,11 +598,19 @@ private struct LiveNowNext: View {
                         }
                     }
                     Text("تا " + Format.time(epochMs: next.start))
-                        .font(.vz(.subheadline).monospacedDigit())
+                        .font(.vz(.subheadline))
                         .foregroundStyle(.primary.opacity(0.7))
                 } else {
                     Spacer()
                 }
+            }
+            if now == nil, let about = [player.album?.abstract, player.album?.desc].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+                // No schedule: say what the station plays instead of leaving a gap.
+                Text(about)
+                    .font(.vz(.subheadline))
+                    .foregroundStyle(.primary.opacity(0.7))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
             }
             if let next {
                 (Text("بعدی: ").foregroundStyle(.primary.opacity(0.7)) + Text(Format.dropLiveTag(next.programname)).font(.vz(.subheadline, .semibold))
@@ -629,7 +622,6 @@ private struct LiveNowNext: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(minHeight: 64, alignment: .top)
         .task(id: "\(player.source?.ref ?? "")|\(reloads)") { await load() }
     }
 
@@ -657,10 +649,10 @@ private struct LiveNowNext: View {
 private struct VolumeSlider: View {
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "speaker.fill").font(.vz(.caption)).foregroundStyle(.secondary)
+            Image(systemName: "speaker.fill").font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
                 .flipsForRightToLeftLayoutDirection(true)
             SystemVolume()
-            Image(systemName: "speaker.wave.3.fill").font(.vz(.caption)).foregroundStyle(.secondary)
+            Image(systemName: "speaker.wave.3.fill").font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
                 .flipsForRightToLeftLayoutDirection(true)
         }
         .accessibilityElement(children: .contain)
@@ -671,7 +663,8 @@ private struct SystemVolume: UIViewRepresentable {
     func makeUIView(context: Context) -> MPVolumeView {
         let view = MPVolumeView(frame: .zero)
         view.semanticContentAttribute = .forceRightToLeft
-        view.tintColor = UIColor(named: "AccentColor")
+        // Neutral like the scrubber: the player is coloured by its artwork only.
+        view.tintColor = .label
         return view
     }
     func updateUIView(_ uiView: MPVolumeView, context: Context) {}
@@ -720,6 +713,7 @@ private struct QueueView: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: current ? "waveform" : "play.fill")
+                                    .accessibilityHidden(true)
                                     .waving(current && player.isPlaying)
                                     .font(.vz(.footnote))
                                     .foregroundStyle(current ? Color.accentColor : Color.secondary)
@@ -729,8 +723,8 @@ private struct QueueView: View {
                                     .foregroundStyle(current ? Color.accentColor : Color.primary)
                                 Spacer(minLength: 0)
                                 Text(Format.duration(ms: track.duration))
-                                    .font(.vz(.caption).monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                                    .font(.vz(.caption))
+                                    .foregroundStyle(Theme.secondaryText)
                             }
                             .contentShape(Rectangle())
                         }
@@ -773,7 +767,7 @@ private struct DriftingGirih: View {
             let t = context.date.timeIntervalSinceReferenceDate
             let shift = CGFloat(t.truncatingRemainder(dividingBy: 40) / 40) * cell
             GirihPattern(cell: cell, color: color)
-                .opacity(0.22)
+                .opacity(0.4)
                 .offset(x: shift - cell, y: shift / 2 - cell)
                 .padding(-cell)
         }

@@ -5,6 +5,7 @@ struct IranSedaApp: App {
     @StateObject private var player = Player.shared
     @StateObject private var downloads = DownloadStore.shared
     @StateObject private var library = Library.shared
+    @State private var boldText = UIAccessibility.isBoldTextEnabled
 
     init() {
         URLCache.shared = URLCache(memoryCapacity: 16 << 20, diskCapacity: 64 << 20)
@@ -25,6 +26,11 @@ struct IranSedaApp: App {
             RootView()
                 // Vazirmatn for any text that does not name a font itself.
                 .font(.vz(.body))
+                // Bold Text changes which Vazirmatn faces are used: draw everything again.
+                .id(boldText)
+                .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.boldTextStatusDidChangeNotification)) { _ in
+                    boldText = UIAccessibility.isBoldTextEnabled
+                }
                 .environmentObject(player)
                 .environmentObject(downloads)
                 .environmentObject(library)
@@ -93,6 +99,7 @@ private struct PendingPageHost: ViewModifier {
 
 struct RootView: View {
     @EnvironmentObject private var player: Player
+    @EnvironmentObject private var downloads: DownloadStore
     @Environment(\.horizontalSizeClass) private var sizeClass
     @StateObject private var nav = AppNav()
     @State private var linkFailure: String?
@@ -102,7 +109,6 @@ struct RootView: View {
     init() {}
 
     var body: some View {
-        let regular = sizeClass == .regular
         tabs
             .environmentObject(nav)
             // The tab-based TabView does not pass the asset accent on to its pages: set it here.
@@ -110,11 +116,9 @@ struct RootView: View {
             .accentColor(Self.accent)
             // Two-finger double tap plays and pauses from anywhere, as VoiceOver users expect.
             .accessibilityAction(.magicTap) { if player.album != nil { player.toggle() } }
-            // iPhone: a sheet that grows out of the mini player. iPad: the whole screen.
-            .sheet(isPresented: Binding(get: { nav.showPlayer && !regular }, set: { nav.showPlayer = $0 })) {
-                playerScreen.presentationDragIndicator(.visible)
-            }
-            .fullScreenCover(isPresented: Binding(get: { nav.showPlayer && regular }, set: { nav.showPlayer = $0 })) {
+            // The player takes the whole screen and grows out of the mini player, as in Music and
+            // Podcasts on iOS 26; swiping down or the chevron closes it.
+            .fullScreenCover(isPresented: $nav.showPlayer) {
                 playerScreen
             }
             .task {
@@ -166,6 +170,8 @@ struct RootView: View {
                 Tab("کتابخانه", systemImage: "books.vertical.fill", value: RootTab.library) {
                     page(.library) { LibraryView() }
                 }
+                // Downloads in progress, at a glance from any tab.
+                .badge(downloads.active.count)
                 // On iPad the sidebar lists every collection; on iPhone they stay on Home.
                 if !hubs.isEmpty && sizeClass == .regular {
                     TabSection("کتاب، پادکست و بیشتر") {

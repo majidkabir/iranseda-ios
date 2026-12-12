@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Favourites, downloads and listening history.
 struct LibraryView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     private enum Part: String, CaseIterable {
         case favorites = "علاقه‌مندی‌ها"
         case downloads = "دانلودها"
@@ -17,6 +18,7 @@ struct LibraryView: View {
     @State private var showSettings = Demo.screen == "settings"
     @State private var editMode: EditMode = .inactive
     @State private var confirmClear = false
+    @State private var pendingDelete: DownloadedItem?
 
     init() {
         let start: Part
@@ -80,6 +82,11 @@ struct LibraryView: View {
             // Tall enough that the whole form shows without a cut-off footer.
             .modifier(PageSizedSheet())
         }
+        .confirmationDialog("این فایل از دستگاه حذف شود؟", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                            titleVisibility: .visible, presenting: pendingDelete) { item in
+            Button("حذف", role: .destructive) { downloads.delete(item) }
+            Button("انصراف", role: .cancel) {}
+        }
         .confirmationDialog("تاریخچهٔ شنیدن پاک شود؟", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("پاک کردن", role: .destructive) { library.clearRecents() }
             Button("انصراف", role: .cancel) {}
@@ -95,7 +102,11 @@ struct LibraryView: View {
                 Section {
                     ForEach(library.favorites) { item in
                         SavedRow(item: item)
-                            .deleteSwipe { library.toggleFavorite(item) }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                // Leaves favourites only; nothing is deleted.
+                                Button { library.toggleFavorite(item) } label: { Label("برداشتن", systemImage: "heart.slash") }
+                                    .tint(.gray)
+                            }
                     }
                     .onMove { library.moveFavorites(from: $0, to: $1) }
                 } footer: {
@@ -147,8 +158,8 @@ struct LibraryView: View {
                                         .frame(width: 48, height: 48)
                                         .clipShape(RoundedRectangle(cornerRadius: 10))
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(item.title).font(.vz(.body, .medium)).lineLimit(1)
-                                        Text(Format.fa(Int(fraction * 100)) + "٪").font(.vz(.caption).monospacedDigit()).foregroundStyle(.secondary)
+                                        Text(item.title).font(.vz(.body, .medium)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                                        Text(Format.fa(Int(fraction * 100)) + "٪").font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
                                     }
                                     Spacer(minLength: 0)
                                 }
@@ -167,7 +178,10 @@ struct LibraryView: View {
                         ForEach(albums[album] ?? []) { item in
                             Button { play(item) } label: { DownloadRow(item: item) }
                                 .buttonStyle(.plain)
-                                .deleteSwipe { downloads.delete(item) }
+                                // A file is gone for good: no full swipe, and a question first.
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(role: .destructive) { pendingDelete = item } label: { Label("حذف", systemImage: "trash") }
+                                }
                         }
                     } header: {
                         Text(album)
@@ -206,6 +220,7 @@ struct LibraryView: View {
 }
 
 private struct DownloadRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let item: DownloadedItem
     @EnvironmentObject private var player: Player
 
@@ -218,9 +233,9 @@ private struct DownloadRow: View {
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.title).font(.vz(.body, current ? .semibold : .regular)).lineLimit(1)
+                Text(item.title).font(.vz(.body, current ? .semibold : .regular)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     .foregroundStyle(current ? Color.accentColor : Color.primary)
-                Text(meta).font(.vz(.caption).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                Text(meta).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
             }
             Spacer(minLength: 0)
             PlayGlyph(playing: player.isPlaying, active: current)
@@ -235,7 +250,10 @@ private struct DownloadRow: View {
 
 /// A favourite: opens its page.
 private struct SavedRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let item: SavedItem
+    @EnvironmentObject private var player: Player
+    @State private var openPage = false
 
     private var kindLabel: String {
         switch item.kind {
@@ -246,20 +264,49 @@ private struct SavedRow: View {
     }
 
     var body: some View {
-        NavigationLink { SavedItemDestination(item: item) } label: {
-            HStack(spacing: 12) {
-                Artwork(link: item.image, title: "", symbol: Self.symbol(item.kind), fit: item.kind == .channel)
-                    .frame(width: 48, height: 48)
-                    .clipShape(item.kind == .channel ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10)))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title).font(.vz(.body, .medium)).lineLimit(1)
-                    if !kindLabel.isEmpty {
-                        Text(kindLabel).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
-                    }
+        if item.kind == .channel {
+            // A station plays on tap here too, as in Radio, Search and Home; its page is a swipe or long-press away.
+            let on = player.isOn(item)
+            AsyncButton {
+                if on { player.toggle() } else { try await Playback.play(saved: item) }
+            } label: {
+                HStack(spacing: 12) {
+                    rowContent
+                    Spacer(minLength: 0)
+                    PlayGlyph(playing: player.isPlaying, active: on)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : kindLabel)
+            .accessibilityAddTraits(.startsMediaSession)
+            .accessibilityAction(named: "صفحهٔ شبکه") { openPage = true }
+            .swipeActions(edge: .leading) {
+                Button { openPage = true } label: { Label("صفحهٔ شبکه", systemImage: "info.circle") }
+                    .tint(Theme.accentFill)
+            }
+            .contextMenu {
+                Button { openPage = true } label: { Label("صفحهٔ شبکه", systemImage: "info.circle") }
+            }
+            .navigationDestination(isPresented: $openPage) { SavedItemDestination(item: item) }
+        } else {
+            NavigationLink { SavedItemDestination(item: item) } label: { rowContent }
+        }
+    }
+
+    private var rowContent: some View {
+        HStack(spacing: 12) {
+            Artwork(link: item.image, title: "", symbol: Self.symbol(item.kind), fit: item.kind == .channel)
+                .frame(width: 48, height: 48)
+                .clipShape(item.kind == .channel ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title).font(.vz(.body, .medium)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                if !kindLabel.isEmpty {
+                    Text(kindLabel).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
                 }
             }
-            .frame(minHeight: 48)
         }
+        .frame(minHeight: 48)
     }
 
     static func symbol(_ kind: SavedItem.Kind) -> String {
@@ -273,6 +320,7 @@ private struct SavedRow: View {
 
 /// Something you listened to: one tap goes on from where you stopped.
 private struct HistoryRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let item: SavedItem
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
@@ -315,13 +363,13 @@ private struct HistoryRow: View {
                 .frame(width: 48, height: 48)
                 .clipShape(item.kind == .channel ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10)))
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.title).font(.vz(.body, .medium)).lineLimit(1)
+                Text(item.title).font(.vz(.body, .medium)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 HStack(spacing: 4) {
                     if let done, done >= 0.99 {
                         Image(systemName: "checkmark.circle.fill").font(.vz(.caption)).foregroundStyle(Color.accentColor)
                             .accessibilityHidden(true)
                     }
-                    Text(meta).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(meta).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
                 }
                 if let done, done > 0, done < 0.99 {
                     RowProgress(value: done)
@@ -346,6 +394,7 @@ struct SettingsView: View {
     @State private var confirmPositions = false
     @State private var imageBytes: Int64 = 0
     @AppStorage(DownloadStore.wifiOnlyKey) private var wifiOnly = false
+    @State private var cacheShown = false
 
     var body: some View {
         Form {
@@ -357,13 +406,16 @@ struct SettingsView: View {
 
             Section {
                 Toggle("دانلود فقط با Wi‑Fi", isOn: $wifiOnly)
+                LabeledContent("فضای دانلودها", value: Format.bytes(downloads.totalBytes))
+            } header: {
+                Text("دانلود")
             } footer: {
-                Text("وقتی روشن است، با اینترنت همراه چیزی دانلود نمی‌شود.")
+                Text("وقتی Wi‑Fi روشن است، با اینترنت همراه چیزی دانلود نمی‌شود.")
             }
 
-            Section {
-                LabeledContent("دانلودها", value: Format.bytes(downloads.totalBytes))
-                if imageBytes > 0 {
+            // Once shown, the rows stay after clearing (showing ۰), rather than vanishing under the finger.
+            if imageBytes > 0 || cacheShown {
+                Section {
                     LabeledContent("حافظهٔ موقت تصاویر", value: Format.bytes(imageBytes))
                     Button("پاک کردن حافظهٔ موقت تصاویر") {
                         Task {
@@ -372,9 +424,9 @@ struct SettingsView: View {
                             Haptics.success()
                         }
                     }
+                } header: {
+                    Text("فضای دستگاه")
                 }
-            } header: {
-                Text("فضای دستگاه")
             }
 
             Section {
@@ -384,7 +436,7 @@ struct SettingsView: View {
                         .disabled(downloads.items.isEmpty)
                     Button("پاک کردن تاریخچهٔ شنیدن", role: .destructive) { confirmHistory = true }
                         .disabled(library.recents.isEmpty)
-                    Button("پاک کردن جای توقف کتاب‌ها", role: .destructive) { confirmPositions = true }
+                    Button("پاک کردن جای توقف همهٔ پخش‌ها", role: .destructive) { confirmPositions = true }
                 }
                 .foregroundStyle(Theme.live)
             } header: {
@@ -402,13 +454,16 @@ struct SettingsView: View {
             } header: {
                 Text("درباره")
             } footer: {
-                Text("این برنامه (Seda+) غیررسمی و متن‌باز است. صداها و تصویرها از سرویس عمومی ایران‌صدا می‌آیند و از آنِ صاحبانشان‌اند.")
+                Text("این برنامه (\u{2068}Seda+\u{2069}) غیررسمی و متن‌باز است. صداها و تصویرها از سرویس عمومی ایران‌صدا می‌آیند و از آنِ صاحبانشان‌اند.")
             }
         }
         .readableWidth()
         .navigationTitle("تنظیمات")
         .adaptiveLargeTitle()
-        .task { imageBytes = await ImageStore.shared.diskBytes() }
+        .task {
+            imageBytes = await ImageStore.shared.diskBytes()
+            cacheShown = imageBytes > 0
+        }
         .confirmationDialog("همهٔ فایل‌های دانلودشده حذف شوند؟", isPresented: $confirmDownloads, titleVisibility: .visible) {
             Button("حذف همه", role: .destructive) { downloads.deleteAll() }
             Button("انصراف", role: .cancel) {}

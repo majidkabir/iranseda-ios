@@ -78,49 +78,34 @@ struct StationRow: View {
                         .frame(width: 48, height: 48)
                         .clipShape(Circle())
                         .overlay(Circle().strokeBorder(.black.opacity(0.08)))
-                        .overlay(alignment: .bottomTrailing) {
-                            if on {
-                                Image(systemName: player.isPlaying ? "waveform" : "play.fill")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .waving(player.isPlaying)
-                                    .foregroundStyle(.white)
-                                    .frame(width: 22, height: 22)
-                                    .background(Theme.accentFill, in: Circle())
-                                    .offset(x: 5, y: 5)
-                            }
-                        }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(channel.title)
                             .font(.vz(.body, .semibold))
                             .foregroundStyle(on ? Color.accentColor : Color.primary)
                         if !channel.name.isEmpty {
-                            Text(Format.dropLiveTag(channel.name)).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(Format.dropLiveTag(channel.name)).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 0)
+                    // The row's action on its trailing edge, as in every list.
+                    PlayGlyph(playing: player.isPlaying, active: on)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(channel.title)
             .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : Format.dropLiveTag(channel.name))
-            .accessibilityHint(on ? "پخش را متوقف می‌کند" : "پخش زنده را شروع می‌کند")
+            .accessibilityHint(on ? (player.isPlaying ? "پخش را متوقف می‌کند" : "پخش را ادامه می‌دهد") : "پخش زنده را شروع می‌کند")
             .accessibilityAddTraits(.startsMediaSession)
             .accessibilityAction(named: "صفحهٔ شبکه", openPage)
-
-            // Quiet grey: green is kept for playing.
-            Button(action: openPage) {
-                Image(systemName: "info.circle")
-                    .font(.title3)
-                    .foregroundStyle(Color(.secondaryLabel))
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.borderless)
-            .tint(Color(.secondaryLabel))
-            .accessibilityLabel("صفحهٔ " + channel.title)
         }
         .frame(minHeight: 52)
         .hoverEffect(.highlight)
+        // The station page: swipe from the leading edge, or long-press.
+        .swipeActions(edge: .leading) {
+            Button(action: openPage) { Label("صفحهٔ شبکه", systemImage: "info.circle") }
+                .tint(Theme.accentFill)
+        }
         .contextMenu {
             Button(action: openPage) { Label("صفحهٔ شبکه", systemImage: "info.circle") }
             let saved = RadioView.saved(channel)
@@ -198,7 +183,8 @@ struct ChannelView: View {
             }
         }
         .navigationTitle(channel.title)
-        .navigationBarTitleDisplayMode(.inline)
+        // iPad's floating tab bar hides inline titles.
+        .navigationBarTitleDisplayMode(sizeClass == .regular ? .large : .inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { FavoriteButton(item: RadioView.saved(channel)) }
         }
@@ -227,16 +213,16 @@ struct LiveTab: View {
                         .padding(.top, 8)
 
                     VStack(spacing: 8) {
-                        LiveBadge()
+                        LiveBadge(filled: true)
                         Text(Format.dropLiveTag(info.name)).font(.display(.title2)).multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
                         if !info.desc2.isEmpty {
-                            Text(info.desc2).font(.vz(.callout)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            Text(info.desc2).font(.vz(.callout)).foregroundStyle(Theme.secondaryText).multilineTextAlignment(.center)
                         }
                         if let next {
                             Text("بعدی: " + Format.dropLiveTag(next.programname) + "، " + Format.time(epochMs: next.start))
                                 .font(.vz(.subheadline))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.secondaryText)
                                 .padding(.horizontal, 12).padding(.vertical, 6)
                                 .background(.quaternary.opacity(0.6), in: Capsule())
                         }
@@ -317,13 +303,15 @@ private struct ScheduleTab: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Text(Format.time(epochMs: record.start))
-                                    .font(.vz(.callout, live ? .bold : .regular).monospacedDigit())
-                                    .foregroundStyle(live ? Theme.live : Color.secondary)
-                                    .frame(width: 52, alignment: .leading)
+                                    .font(.vz(.callout, live ? .bold : .regular))
+                                    .foregroundStyle(live ? Theme.live : Theme.secondaryText)
+                                    // Grows with the text instead of cutting "۲۲:۰۰" at large sizes.
+                                    .frame(minWidth: 52, alignment: .leading)
+                                    .fixedSize()
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(Format.dropLiveTag(record.programname)).font(.vz(.body, live ? .semibold : .regular))
                                     if !record.programdesc1.isEmpty {
-                                        Text(record.programdesc1).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                                        Text(record.programdesc1).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
                                     }
                                 }
                                 Spacer(minLength: 0)
@@ -338,7 +326,7 @@ private struct ScheduleTab: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(record.epgDesc.isEmpty && !(live && channel != nil))
-                        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : (live ? "پخش زنده" : ""))
+                        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : "")
                         .id(index)
                     }
                 }
@@ -403,7 +391,7 @@ private struct TimeArchiveTab: View {
                                     ArchivePartView(url: slot.TimeArchivePart, title: Format.fa(slot.timeStr))
                                 } label: {
                                     Text(Format.fa(slot.timeStr))
-                                        .font(.vz(.body, .medium).monospacedDigit())
+                                        .font(.vz(.body, .medium))
                                         .frame(maxWidth: .infinity, minHeight: 48)
                                         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
                                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
@@ -455,7 +443,7 @@ private struct ArchivePartView: View {
                                     Text(program.progName)
                                         .foregroundStyle(on ? Color.accentColor : Color.primary)
                                     Text(Format.fa(program.progStart) + "، " + Format.fa(program.progDuration))
-                                        .font(.vz(.caption)).foregroundStyle(.secondary)
+                                        .font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
                                 }
                                 Spacer(minLength: 0)
                                 PlayGlyph(playing: player.isPlaying, active: on)

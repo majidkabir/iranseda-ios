@@ -48,15 +48,13 @@ enum Theme {
     /// "Live" red that stays readable on white (systemRed is too light for small text there).
     /// Fill for primary buttons: dark enough for white text in both modes (5:1 or better).
     static let accentFill = Color(red: 0.043, green: 0.478, blue: 0.341)
-    /// Button text in the app's Persian face (system face on the watch, which does not bundle it).
-    #if os(iOS)
-    static let buttonFont = Font.custom("Vazirmatn-SemiBold", size: 17, relativeTo: .headline)
-    #else
-    static let buttonFont = Font.headline
-    #endif
+    /// Button text in the app's Persian face.
+    static var buttonFont: Font { .vz(.headline) }
 
     #if os(iOS)
     static let live = Color(UIColor { $0.userInterfaceStyle == .dark ? .systemRed : UIColor(red: 0.84, green: 0.0, blue: 0.08, alpha: 1) })
+    /// Secondary text that keeps 4.5:1 on grouped backgrounds in light mode (systemGray is about 3.3:1).
+    static let secondaryText = Color(UIColor { $0.userInterfaceStyle == .dark ? .secondaryLabel : UIColor(red: 0.424, green: 0.424, blue: 0.439, alpha: 1) })
     /// Behind white text: deep enough for 4.5:1 in both modes.
     static let liveFill = Color(red: 0.80, green: 0.0, blue: 0.08)
     #else
@@ -208,10 +206,26 @@ struct Loader<T, Content: View>: View {
 }
 
 /// A button that runs async work, shows a spinner meanwhile and an alert on failure.
+/// Set while an AsyncButton's action runs, so a PlayGlyph inside can turn into a spinner.
+private struct AsyncBusyKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var asyncBusy: Bool {
+        get { self[AsyncBusyKey.self] }
+        set { self[AsyncBusyKey.self] = newValue }
+    }
+}
+
+/// A PlayGlyph in the label reports itself, so the button need not cover the text with a spinner.
+private struct HasGlyphKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 struct AsyncButton<Label: View>: View {
     private let action: () async throws -> Void
     private let label: Label
     @State private var busy = false
+    @State private var hasGlyph = false
     @State private var failure: String?
 
     init(action: @escaping () async throws -> Void, @ViewBuilder label: () -> Label) {
@@ -229,7 +243,12 @@ struct AsyncButton<Label: View>: View {
                 busy = false
             }
         } label: {
-            label.opacity(busy ? 0.4 : 1).overlay { if busy { ProgressView() } }
+            // The row stays readable while it starts; the play glyph (or a small spinner) shows the wait.
+            label
+                .environment(\.asyncBusy, busy)
+                .onPreferenceChange(HasGlyphKey.self) { hasGlyph = $0 }
+                .opacity(busy && !hasGlyph ? 0.6 : 1)
+                .overlay { if busy && !hasGlyph { ProgressView() } }
         }
         .alert("پخش نشد", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("باشه", role: .cancel) {}
@@ -252,8 +271,8 @@ extension Hub {
         case "1024": return "person.wave.2.fill"
         case "1025": return "moon.stars.fill"
         case "1029": return "clock.arrow.circlepath"
-        // A station's own collection (رادیو جوان، رادیو تهران): shown as radio, in radio crimson.
-        default: return title.contains("رادیو") ? "dot.radiowaves.left.and.right" : nil
+        // The rest, station collections included (رادیو جوان، رادیو تهران), show their own logo.
+        default: return nil
         }
     }
 }
@@ -263,8 +282,23 @@ struct PlayGlyph: View {
     var playing = false
     var active = false
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 34
+    @Environment(\.asyncBusy) private var busy
 
     var body: some View {
+        Group {
+            if busy {
+                ProgressView()
+                    .frame(width: size, height: size)
+                    .background(Color.accentColor.opacity(0.16), in: Circle())
+            } else {
+                glyph
+            }
+        }
+        .preference(key: HasGlyphKey.self, value: true)
+        .accessibilityHidden(true)
+    }
+
+    private var glyph: some View {
         Image(systemName: active && playing ? "pause.fill" : (active ? "play.fill" : "play.fill"))
             .font(.system(size: size * 0.38, weight: .bold))
             .foregroundStyle(active ? Color.white : Color.accentColor)
@@ -375,5 +409,28 @@ struct ProgressLine: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+
+/// "● زنده" with a gently pulsing dot.
+struct LiveBadge: View {
+    var compact = false
+    /// White on red, for tinted backgrounds where red text would not stand out.
+    var filled = false
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "circle.fill")
+                .font(.system(size: compact ? 7 : 8))
+                .pulsing()
+            Text("زنده")
+        }
+        .font(.vz(compact ? .caption : .subheadline, .bold))
+        .foregroundStyle(filled ? Color.white : Theme.live)
+        .padding(.horizontal, filled ? 8 : 0)
+        .padding(.vertical, filled ? 3 : 0)
+        .background { if filled { Capsule().fill(Theme.liveFill) } }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("پخش زنده")
     }
 }

@@ -60,7 +60,8 @@ final class Player: ObservableObject {
         return album.displayTitle == title ? album.chTitle : album.displayTitle
     }
     var hasNext: Bool { (album?.items.count ?? 0) > index + 1 }
-    var hasPrevious: Bool { index > 0 }
+    /// "Previous" restarts the part after its first seconds, as in Music and Podcasts.
+    var hasPrevious: Bool { index > 0 || (!isLive && position > 3) }
     var progress: Double { duration > 0 ? min(max(position / duration, 0), 1) : 0 }
 
     private init() {
@@ -202,7 +203,10 @@ final class Player: ObservableObject {
     }
 
     func next() { if hasNext { start(index: index + 1) } }
-    func previous() { if hasPrevious { start(index: index - 1) } }
+    func previous() {
+        if !isLive && position > 3 { seek(to: 0) }
+        else if index > 0 { start(index: index - 1) }
+    }
     func jump(to newIndex: Int) { start(index: newIndex) }
 
     func seek(to seconds: Double) {
@@ -420,6 +424,11 @@ final class Player: ObservableObject {
             Task { @MainActor in self?.seek(to: target) }
             return .success
         }
+        // Live radio stops rather than pauses, as in the app: the lock screen shows the same stop symbol.
+        center.stopCommand.addTarget { [weak self] _ in
+            Task { @MainActor in if self?.isPlaying == true { self?.toggle() } }
+            return .success
+        }
         // Speed from the lock screen, CarPlay and the watch.
         center.changePlaybackRateCommand.supportedPlaybackRates = Player.speeds.map { NSNumber(value: $0) }
         center.changePlaybackRateCommand.addTarget { [weak self] event in
@@ -442,6 +451,8 @@ final class Player: ObservableObject {
         center.nextTrackCommand.isEnabled = hasNext
         center.previousTrackCommand.isEnabled = hasPrevious
         center.changePlaybackRateCommand.isEnabled = !isLive
+        center.pauseCommand.isEnabled = !isLive
+        center.stopCommand.isEnabled = isLive
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
             MPMediaItemPropertyAlbumTitle: subtitle,

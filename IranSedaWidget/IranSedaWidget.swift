@@ -61,7 +61,7 @@ struct SedaWidgetView: View {
         ZStack {
             AccessoryWidgetBackground()
             Image(systemName: lockEntry?.isStation == true ? "dot.radiowaves.left.and.right" : "headphones")
-                .font(.title3.weight(.semibold))
+                .font(.vz(.title3, .semibold))
         }
         .widgetURL(lockEntry?.url)
         .accessibilityLabel(lockEntry.map { ($0.isStation ? "پخش زنده " : "ادامهٔ ") + "«" + $0.title + "»" } ?? "Seda+")
@@ -71,11 +71,11 @@ struct SedaWidgetView: View {
         VStack(alignment: .leading, spacing: 1) {
             Label(lockEntry?.isStation == true ? "پخش زنده" : "ادامهٔ شنیدن",
                   systemImage: lockEntry?.isStation == true ? "dot.radiowaves.left.and.right" : "headphones")
-                .font(.caption.weight(.semibold))
+                .font(.vz(.caption, .semibold))
                 .widgetAccentable()
-            Text(lockEntry?.title ?? "چیزی پخش کنید").font(.headline).lineLimit(1)
+            Text(lockEntry?.title ?? "چیزی پخش کنید").font(.vz(.headline)).lineLimit(1)
             if let subtitle = lockEntry?.subtitle, !subtitle.isEmpty {
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -89,9 +89,9 @@ struct SedaWidgetView: View {
 
     private var empty: some View {
         VStack(spacing: 8) {
-            Image(systemName: "waveform").font(.title2).foregroundStyle(accent)
+            Image(systemName: "waveform").font(.vz(.title2)).foregroundStyle(accent)
             Text("چیزی پخش کنید یا شبکه‌ای را به علاقه‌مندی‌ها اضافه کنید")
-                .font(.caption)
+                .font(.vz(.caption))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
@@ -115,11 +115,11 @@ struct SedaWidgetView: View {
                         Link(destination: station.url) {
                             HStack(spacing: 8) {
                                 Image(systemName: "dot.radiowaves.left.and.right")
-                                    .font(.caption)
+                                    .font(.vz(.caption))
                                     .foregroundStyle(.white)
                                     .frame(width: 26, height: 26)
                                     .background(accent, in: Circle())
-                                Text(station.title).font(.footnote.weight(.medium)).lineLimit(1)
+                                Text(station.title).font(.vz(.footnote, .medium)).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
                             .padding(.vertical, 5)
@@ -139,7 +139,7 @@ struct SedaWidgetView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top) {
                 Image(systemName: entry.isStation ? "dot.radiowaves.left.and.right" : "headphones")
-                    .font(.headline)
+                    .font(.vz(.headline))
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .background(accent, in: RoundedRectangle(cornerRadius: 10))
@@ -149,7 +149,7 @@ struct SedaWidgetView: View {
                     // Plays right from the widget, without opening the app.
                     Button(intent: ResumeControlIntent()) {
                         Image(systemName: "play.fill")
-                            .font(.subheadline.weight(.bold))
+                            .font(.vz(.subheadline, .bold))
                             .foregroundStyle(.white)
                             .frame(width: 36, height: 36)
                             .background(accent, in: Circle())
@@ -160,11 +160,11 @@ struct SedaWidgetView: View {
             }
             Spacer(minLength: 0)
             Text(entry.isStation ? "پخش زنده" : "ادامهٔ شنیدن")
-                .font(.caption2.weight(.semibold))
+                .font(.vz(.caption2, .semibold))
                 .foregroundStyle(accent)
-            Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+            Text(entry.title).font(.vz(.subheadline, .semibold)).lineLimit(2)
             if !entry.subtitle.isEmpty {
-                Text(entry.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Text(entry.subtitle).font(.vz(.caption2)).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -206,7 +206,7 @@ struct PlayPauseControl: ControlWidget {
                 Label("پخش یا مکث", systemImage: "playpause.fill")
             }
         }
-        .displayName("پخش یا مکث Seda+")
+        .displayName("پخش یا مکث \u{2068}Seda+\u{2069}")
     }
 }
 

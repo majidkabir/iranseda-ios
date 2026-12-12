@@ -22,20 +22,19 @@ struct PlayerScreen: View {
 
 private struct PlayerControls: View {
     @EnvironmentObject private var player: Player
+    @ScaledMetric(relativeTo: .body) private var skipSize: CGFloat = 26
 
     var body: some View {
         VStack(spacing: 6) {
             // The title gets the full width; the cover is already the system Now Playing page.
             VStack(alignment: .leading, spacing: 1) {
-                Text(Format.dropLiveTag(player.title)).font(.footnote.weight(.semibold)).lineLimit(2)
-                Text(player.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Text(Format.dropLiveTag(player.title)).font(.vz(.footnote, .semibold)).lineLimit(2)
+                Text(player.subtitle).font(.vz(.caption2)).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if player.isLive {
-                Label("زنده", systemImage: "circle.fill")
-                    .font(.caption2.bold())
-                    .foregroundStyle(.red)
+                LiveBadge(compact: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 VStack(spacing: 3) {
@@ -49,9 +48,11 @@ private struct PlayerControls: View {
                         Spacer()
                         Text("−" + Format.clock(max(player.duration - player.position, 0)))
                     }
-                    .font(.caption2.monospacedDigit())
+                    .font(.vz(.caption2))
                     .foregroundStyle(.secondary)
                 }
+                // One timeline direction with the transport row, as on iPhone.
+                .environment(\.layoutDirection, .leftToRight)
             }
 
             Spacer(minLength: 0)
@@ -77,7 +78,7 @@ private struct PlayerControls: View {
                         .disabled(!player.hasPrevious)
                     Spacer()
                     Text(Format.fa(player.index + 1) + " از " + Format.fa(player.album?.items.count ?? 0))
-                        .font(.caption2.monospacedDigit())
+                        .font(.vz(.caption2))
                         .foregroundStyle(.secondary)
                     Spacer()
                     control("forward.end.fill", label: "بخش بعدی") { player.next() }
@@ -105,7 +106,7 @@ private struct PlayerControls: View {
                     ProgressView().tint(.white)
                 } else {
                     Image(systemName: player.isPlaying ? (player.isLive ? "stop.fill" : "pause.fill") : "play.fill")
-                        .font(.title2.weight(.bold))
+                        .font(.vz(.title2, .bold))
                         .foregroundStyle(.white)
                 }
             }
@@ -125,7 +126,7 @@ private struct PlayerControls: View {
             action()
         } label: {
             Image(systemName: symbol)
-                .font(.body)
+                .font(.vz(.body))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -140,8 +141,8 @@ private struct PlayerControls: View {
         } label: {
             ZStack {
                 Image(systemName: forward ? "goforward" : "gobackward")
-                    .font(.system(size: 26))
-                Text("۱۵").font(.system(size: 9, weight: .bold)).offset(y: 1)
+                    .font(.system(size: min(skipSize, 34)))
+                Text("۱۵").font(.system(size: max(min(skipSize, 34) * 0.36, 11), weight: .bold)).offset(y: 1)
             }
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
@@ -166,12 +167,12 @@ private struct PlayerOptions: View {
                         } label: {
                             HStack {
                                 Text(track.name.isEmpty ? album.displayTitle : track.name)
-                                    .font(.footnote.weight(index == player.index ? .semibold : .regular))
+                                    .font(.vz(.footnote, index == player.index ? .semibold : .regular))
                                     .foregroundStyle(index == player.index ? Color.accentColor : Color.primary)
                                     .lineLimit(2)
                                 Spacer(minLength: 0)
                                 if index == player.index {
-                                    Image(systemName: "speaker.wave.2.fill").font(.caption2).foregroundStyle(Color.accentColor)
+                                    Image(systemName: "speaker.wave.2.fill").font(.vz(.caption2)).foregroundStyle(Color.accentColor)
                                 }
                             }
                         }
@@ -190,8 +191,16 @@ private struct PlayerOptions: View {
             Section("زمان‌سنج خواب") {
                 if let until = player.sleepAt {
                     Button("لغو (" + Format.clockTime(until) + ")") { player.sleep(afterMinutes: nil) }
+                } else if player.sleepAtEndOfTrack {
+                    Button("لغو (پایان همین بخش)") { player.sleep(afterMinutes: nil) }
                 } else {
-                    ForEach([15, 30, 60], id: \.self) { minutes in
+                    if !player.isLive {
+                        Button("پایان همین بخش") {
+                            Haptics.tap()
+                            player.sleepAtTrackEnd()
+                        }
+                    }
+                    ForEach([15, 30, 45, 60], id: \.self) { minutes in
                         Button(Format.fa(minutes) + " دقیقه") {
                             Haptics.tap()
                             player.sleep(afterMinutes: minutes)

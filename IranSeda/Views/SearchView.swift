@@ -40,7 +40,7 @@ struct SearchView: View {
                                             }
                                             .buttonStyle(.plain)
                                             Button { recentText = recent.filter { $0 != text }.joined(separator: "\n") } label: {
-                                                Image(systemName: "xmark").font(.vz(.caption, .bold)).foregroundStyle(.secondary)
+                                                Image(systemName: "xmark").font(.vz(.caption, .bold)).foregroundStyle(Theme.secondaryText)
                                                     .frame(width: 44, height: 44)
                                             }
                                             .buttonStyle(.plain)
@@ -110,7 +110,7 @@ struct SearchView: View {
                         Section {
                             HStack(spacing: 10) {
                                 ProgressView()
-                                Text(progressText).foregroundStyle(.secondary)
+                                Text(progressText).foregroundStyle(Theme.secondaryText)
                             }
                             .frame(maxWidth: .infinity, alignment: .center)
                             .listRowBackground(Color.clear)
@@ -178,7 +178,7 @@ struct SearchView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.vz(.body, .medium)).lineLimit(2)
                 if !subtitle.isEmpty {
-                    Text(subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
                 }
                 VoiceLine(urlType: urlType, link: link)
             }

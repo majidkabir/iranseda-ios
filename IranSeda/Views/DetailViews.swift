@@ -117,7 +117,7 @@ struct DetailView: View {
                     Label("در حال دانلود " + Format.fa(done + 1) + " از " + Format.fa(done + running), systemImage: "arrow.down.circle.dotted")
                         .labelStyle(.titleAndIcon)
                         .font(.vz(.headline))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondaryText)
                         .frame(maxWidth: .infinity, minHeight: 50)
                 } else if !downloadable.isEmpty {
                     Button {
@@ -138,7 +138,7 @@ struct DetailView: View {
                 HStack(spacing: 10) {
                     Text("از «" + (track.name.isEmpty ? Format.fa(resumeAt + 1) : track.name) + "»" + remaining(track))
                         .font(.vz(.footnote))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondaryText)
                         .lineLimit(1)
                     // Starting over, in plain sight rather than only in a long-press menu.
                     Button("از ابتدا") {
@@ -147,6 +147,9 @@ struct DetailView: View {
                     }
                     .font(.vz(.footnote, .semibold))
                     .buttonStyle(.borderless)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel("پخش از ابتدا")
                 }
             }
         }
@@ -186,7 +189,6 @@ private struct TrackRow: View {
                 if isCurrent { player.toggle() } else { player.play(detail, at: index, source: source) }
             } label: {
                 HStack(spacing: 12) {
-                    PlayGlyph(playing: player.isPlaying, active: isCurrent)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track.name.isEmpty ? detail.displayTitle : track.name)
                             .font(.vz(.body, isCurrent ? .semibold : .regular))
@@ -195,16 +197,18 @@ private struct TrackRow: View {
                         if total > 0, let heard {
                             // Started earlier: what is left, with the thin bar every list uses.
                             Text(Format.length(seconds: max(total - heard, 0)) + " مانده")
-                                .font(.vz(.caption).monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .font(.vz(.caption))
+                                .foregroundStyle(Theme.secondaryText)
                             RowProgress(value: heard / total)
                         } else {
                             Text(Format.length(seconds: (Double(track.duration) ?? 0) / 1000))
-                                .font(.vz(.caption).monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .font(.vz(.caption))
+                                .foregroundStyle(Theme.secondaryText)
                         }
                     }
                     Spacer(minLength: 0)
+                    // The play control on the trailing edge, as in every list of the app.
+                    PlayGlyph(playing: player.isPlaying, active: isCurrent)
                 }
                 .contentShape(Rectangle())
             }
@@ -282,7 +286,7 @@ struct HomeInfoView: View {
                         Text(name).font(.display(.title2)).multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
                         if !info.radioName.isEmpty {
-                            Text(info.radioName).font(.vz(.subheadline)).foregroundStyle(.secondary)
+                            Text(info.radioName).font(.vz(.subheadline)).foregroundStyle(Theme.secondaryText)
                         }
                         if !info.abstract.isEmpty {
                             Text(info.abstract).font(.vz(.callout)).foregroundStyle(.primary.opacity(0.85))
@@ -376,9 +380,9 @@ private struct LatestEpisodes: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                Text(first.title)
+                Text((tab.type == "1" ? "تازه‌ترین: " : "از: ") + first.title)
                     .font(.vz(.footnote))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondaryText)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
@@ -402,7 +406,7 @@ private struct LatestEpisodes: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(row.title).font(.vz(.body, .medium)).lineLimit(2)
                             if !row.subtitle.isEmpty {
-                                Text(row.subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                                Text(row.subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
                             }
                         }
                         .frame(minHeight: 44)
@@ -457,13 +461,12 @@ private struct EpisodeRow: View {
             if on { player.toggle() } else { try await Playback.play(link: link, source: saved) }
         } label: {
             HStack(spacing: 12) {
-                PlayGlyph(playing: player.isPlaying, active: on)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                         .font(.vz(.body, on ? .semibold : .medium))
                         .foregroundStyle(on ? Color.accentColor : Color.primary)
                     if !subtitle.isEmpty {
-                        Text(subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
                     }
                     if let done, done > 0, done < 0.99 {
                         RowProgress(value: done)
@@ -472,8 +475,9 @@ private struct EpisodeRow: View {
                 Spacer(minLength: 0)
                 if let done, done >= 0.99 {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
-                        .accessibilityLabel("شنیده‌شده")
+                        .accessibilityHidden(true)
                 }
+                PlayGlyph(playing: player.isPlaying, active: on)
             }
             .frame(minHeight: 48)
             .contentShape(Rectangle())
@@ -510,7 +514,9 @@ struct EpisodesView: View {
                                        link: episode.PlayURL)
                         }
                     } header: {
-                        let head = [common, commonTime.isEmpty ? "" : "پخش " + commonTime].filter { !$0.isEmpty }.joined(separator: "، ")
+                        // "پخش ساعت ۲۲:۰۰ به مدت ۲ ساعت" rather than two bare times in a row.
+                        let when = commonTime.isEmpty ? "" : "پخش ساعت " + commonTime.replacingOccurrences(of: "، ", with: " به مدت ")
+                        let head = [common, when].filter { !$0.isEmpty }.joined(separator: "؛ ")
                         if !head.isEmpty { Text(head) }
                     } footer: {
                         Text(Format.fa(list.episodes.count) + " قسمت")
@@ -547,7 +553,7 @@ private struct HeroBlock<Actions: View>: View {
                     .accessibilityAddTraits(.isHeader)
                 // Writer, narrator, translator: the role small and grey, the name clear.
                 ForEach(detail.creditPairs, id: \.self) { credit in
-                    (Text(credit.role + ": ").foregroundStyle(.secondary) + Text(credit.names).foregroundStyle(.primary).font(.vz(.subheadline, .medium)))
+                    (Text(credit.role + ": ").foregroundStyle(Theme.secondaryText) + Text(credit.names).foregroundStyle(.primary).font(.vz(.subheadline, .medium)))
                         .font(.vz(.subheadline))
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -576,6 +582,9 @@ private struct HeroBlock<Actions: View>: View {
                         Button(expanded ? "کمتر" : "بیشتر") { withAnimation(.snappy) { expanded.toggle() } }
                             .font(.vz(.subheadline, .semibold))
                             .buttonStyle(.borderless)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                            .accessibilityLabel(expanded ? "خلاصهٔ توضیحات" : "نمایش کامل توضیحات")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

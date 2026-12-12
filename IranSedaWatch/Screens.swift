@@ -16,9 +16,9 @@ struct ItemRow: View {
                 .frame(width: 40, height: 40)
                 .clipShape(round ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 8)))
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.footnote.weight(.medium)).lineLimit(2)
+                Text(title).font(.vz(.footnote, .medium)).lineLimit(2)
                 if !subtitle.isEmpty {
-                    Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(.vz(.caption2)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
@@ -167,7 +167,7 @@ private struct StationRow: View {
                 Haptics.tap()
                 library.toggleFavorite(saved)
             } label: {
-                Label("علاقه‌مندی", systemImage: library.isFavorite(saved) ? "heart.slash" : "heart")
+                Label(library.isFavorite(saved) ? "برداشتن" : "افزودن", systemImage: library.isFavorite(saved) ? "heart.slash" : "heart")
             }
             .tint(.pink)
         }
@@ -202,12 +202,10 @@ struct ChannelScreen: View {
                 Section {
                     Loader(load: { try await API.get(LiveInfo.self, live.feedAddress) }) { info in
                         VStack(alignment: .leading, spacing: 6) {
-                            Label("زنده", systemImage: "circle.fill")
-                                .font(.caption2.bold())
-                                .foregroundStyle(.red)
-                            Text(Format.dropLiveTag(info.name)).font(.headline).lineLimit(3)
+                            LiveBadge(compact: true)
+                            Text(Format.dropLiveTag(info.name)).font(.vz(.headline)).lineLimit(3)
                             if !info.desc2.isEmpty {
-                                Text(info.desc2).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                                Text(info.desc2).font(.vz(.caption2)).foregroundStyle(.secondary).lineLimit(2)
                             }
                         }
                     }
@@ -216,7 +214,7 @@ struct ChannelScreen: View {
                     AsyncButton {
                         try await nav.play { try await Playback.playLive(channel) }
                     } label: {
-                        Label("پخش زنده", systemImage: "play.fill").font(.headline)
+                        Label("پخش زنده", systemImage: "play.fill").font(.vz(.headline))
                     }
                     .listItemTint(Theme.accentFill)
                 }
@@ -268,9 +266,9 @@ struct ScheduleScreen: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(live ? "اکنون" : Format.time(epochMs: record.start))
-                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                    .font(.vz(.caption2, .semibold))
                                     .foregroundStyle(live ? Color.red : Color.secondary)
-                                Text(record.programname).font(.footnote.weight(live ? .semibold : .regular)).lineLimit(2)
+                                Text(record.programname).font(.vz(.footnote, live ? .semibold : .regular)).lineLimit(2)
                             }
                         }
                         .disabled(record.epgDesc.isEmpty)
@@ -322,7 +320,7 @@ struct ArchiveScreen: View {
                             NavigationLink {
                                 ArchivePartScreen(url: slot.TimeArchivePart, title: slot.timeStr)
                             } label: {
-                                Text(slot.timeStr).font(.body.monospacedDigit())
+                                Text(slot.timeStr).font(.vz(.body))
                             }
                         }
                     }
@@ -400,11 +398,13 @@ private struct HubRow: View {
         if let symbol {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
-                    .font(.body.weight(.semibold))
+                    .accessibilityHidden(true)
+                .accessibilityHidden(true)
+                    .font(.vz(.body, .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .background(Theme.gradient(for: hub.title), in: RoundedRectangle(cornerRadius: 8))
-                Text(hub.title).font(.footnote.weight(.medium)).lineLimit(2)
+                Text(hub.title).font(.vz(.footnote, .medium)).lineLimit(2)
                 Spacer(minLength: 0)
             }
             .padding(.vertical, 2)
@@ -581,13 +581,15 @@ struct DetailScreen: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
-                    // The name under the cover (the bar title is kept short, clear of the clock).
-                    Text(detail.displayTitle)
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .listRowBackground(Color.clear)
-                        .accessibilityAddTraits(.isHeader)
+                    // A long name goes under the cover (the bar keeps short titles only, clear of the clock).
+                    if detail.displayTitle.count > 11 {
+                        Text(detail.displayTitle)
+                            .font(.vz(.headline))
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                            .listRowBackground(Color.clear)
+                            .accessibilityAddTraits(.isHeader)
+                    }
 
                     // Play straight under the title.
                     let resumeAt = Player.resumeIndex(for: saved).flatMap { detail.items.indices.contains($0) ? $0 : nil }
@@ -599,14 +601,14 @@ struct DetailScreen: View {
                         nav.showPlayer = true
                     } label: {
                         Label(resumeAt != nil && !finished ? "ادامه" : "پخش", systemImage: "play.fill")
-                            .font(.headline)
+                            .font(.vz(.headline))
                     }
                     .listItemTint(Theme.accentFill)
                     .disabled(detail.items.isEmpty)
 
                     ForEach(detail.creditPairs, id: \.self) { credit in
                         (Text(credit.role + ": ").foregroundStyle(.secondary) + Text(credit.names))
-                            .font(.caption2)
+                            .font(.vz(.caption2))
                             .listRowBackground(Color.clear)
                     }
                 }
@@ -643,6 +645,8 @@ struct DetailScreen: View {
                 }
             }
             .watchTitle(detail.displayTitle)
+            // The book's colour behind the page, as system apps tint their detail screens.
+            .containerBackground(Theme.tint(for: detail.displayTitle, symbol: "headphones").gradient, for: .navigation)
         }
     }
 }
@@ -669,15 +673,16 @@ private struct WatchTrackRow: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: isCurrent && player.isPlaying ? "waveform" : "play.fill")
-                    .font(.caption)
+                    .font(.vz(.caption))
+                    .accessibilityHidden(true)
                     .waving(isCurrent && player.isPlaying)
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(track.name.isEmpty ? detail.displayTitle : track.name)
-                        .font(.footnote.weight(isCurrent ? .semibold : .regular))
+                        .font(.vz(.footnote, isCurrent ? .semibold : .regular))
                         .lineLimit(2)
-                    Text(meta).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(meta).font(.vz(.caption2)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 status
@@ -687,7 +692,7 @@ private struct WatchTrackRow: View {
             if downloads.canDownload(track) && !downloads.isDownloaded(track) && downloads.fraction(for: track) == nil {
                 Button {
                     Haptics.tap()
-                    downloads.download(track, from: detail)
+                    downloads.download(track, from: detail, source: source)
                 } label: {
                     Label("دانلود", systemImage: "arrow.down.circle")
                 }
@@ -699,14 +704,14 @@ private struct WatchTrackRow: View {
     private var meta: String {
         let total = (Double(track.duration) ?? 0) / 1000
         if !isCurrent, total > 0, let heard = player.resumePosition(for: track), heard > 5 {
-            return Format.clock(max(total - heard, 0)) + " مانده"
+            return Format.length(seconds: max(total - heard, 0)) + " مانده"
         }
-        return Format.duration(ms: track.duration)
+        return Format.length(seconds: (Double(track.duration) ?? 0) / 1000)
     }
 
     @ViewBuilder private var status: some View {
         if downloads.isDownloaded(track) {
-            Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
+            Image(systemName: "checkmark.circle.fill").font(.vz(.caption)).foregroundStyle(.green)
                 .accessibilityLabel("دانلود شده")
         } else if let fraction = downloads.fraction(for: track) {
             ProgressView(value: fraction)
@@ -731,9 +736,9 @@ struct SeriesScreen: View {
                         Artwork(link: info.imageurl, title: name, symbol: "rectangle.stack.fill")
                             .frame(width: 84, height: 84)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
-                        Text(name).font(.headline).multilineTextAlignment(.center)
+                        Text(name).font(.vz(.headline)).multilineTextAlignment(.center)
                         if !info.radioName.isEmpty {
-                            Text(info.radioName).font(.caption2).foregroundStyle(.secondary)
+                            Text(info.radioName).font(.vz(.caption2)).foregroundStyle(.secondary)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -769,8 +774,8 @@ private struct OnAirScreen: View {
         Loader(load: { try await API.get(LiveInfo.self, url) }) { info in
             List {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(Format.dropLiveTag(info.name)).font(.headline)
-                    if !info.desc2.isEmpty { Text(info.desc2).font(.caption2).foregroundStyle(.secondary) }
+                    Text(Format.dropLiveTag(info.name)).font(.vz(.headline))
+                    if !info.desc2.isEmpty { Text(info.desc2).font(.vz(.caption2)).foregroundStyle(.secondary) }
                 }
                 AsyncButton {
                     try await nav.play { try await Playback.play(link: info.PlayURL) }
@@ -801,10 +806,10 @@ struct EpisodesScreen: View {
                             try await nav.play { try await Playback.play(link: episode.PlayURL) }
                         } label: {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(episode.title).font(.footnote.weight(.medium))
+                                Text(episode.title).font(.vz(.footnote, .medium))
                                 let seconds = Double(episode.duration) ?? 0
                                 if seconds > 0 {
-                                    Text(Format.clock(seconds)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                                    Text(Format.length(seconds: seconds)).font(.vz(.caption2)).foregroundStyle(.secondary)
                                 }
                             }
                         }
@@ -837,7 +842,7 @@ struct SearchScreen: View {
                 .submitLabel(.search)
             if trimmed.count < 2 {
                 Text("نام کتاب، راوی، برنامه یا شبکه را بگویید یا بنویسید.")
-                    .font(.footnote)
+                    .font(.vz(.footnote))
                     .foregroundStyle(.secondary)
                     .listRowBackground(Color.clear)
             }
@@ -873,7 +878,7 @@ struct SearchScreen: View {
                 HStack(spacing: 6) {
                     ProgressView().frame(width: 20, height: 20)
                     Text(model.hubs.first(where: \.isLoading).map { "در \($0.title)…" } ?? "در حال جست‌وجو…")
-                        .font(.caption2)
+                        .font(.vz(.caption2))
                         .foregroundStyle(.secondary)
                 }
                 .listRowBackground(Color.clear)
@@ -948,7 +953,7 @@ struct DownloadsScreen: View {
                         ForEach(downloads.items) { item in
                             Button { play(item) } label: {
                                 ItemRow(image: item.image, title: item.title,
-                                        subtitle: Format.duration(ms: item.durationMs))
+                                        subtitle: Format.length(seconds: (Double(item.durationMs) ?? 0) / 1000))
                             }
                         }
                         .onDelete { offsets in
@@ -1007,7 +1012,7 @@ struct WatchSettings: View {
             }
             Section {
                 Text("برنامه‌ای غیررسمی برای شنیدن ایران‌صدا. علاقه‌مندی‌ها، تاریخچه و جای ادامهٔ پخش از راه iCloud با آیفون همگام می‌شوند؛ دانلودها فقط روی همین ساعت‌اند.")
-                    .font(.caption2)
+                    .font(.vz(.caption2))
                     .foregroundStyle(.secondary)
                     .listRowBackground(Color.clear)
             }

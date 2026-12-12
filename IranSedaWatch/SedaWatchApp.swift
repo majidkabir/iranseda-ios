@@ -17,6 +17,7 @@ struct SedaWatchApp: App {
     var body: some Scene {
         WindowGroup {
             WatchRoot()
+                .font(.vz(.body))
                 .environmentObject(player)
                 .environmentObject(downloads)
                 .environmentObject(library)
@@ -152,7 +153,8 @@ private struct MenuLabel: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.body.weight(.semibold))
+                .accessibilityHidden(true)
+                .font(.vz(.body, .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 30, height: 30)
                 .background(color.gradient, in: Circle())
@@ -172,8 +174,8 @@ struct NowPlayingRow: View {
                 .frame(width: 36, height: 36)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 1) {
-                Text(Format.dropLiveTag(player.title)).font(.footnote.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.85)
-                Text(player.subtitle).font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                Text(Format.dropLiveTag(player.title)).font(.vz(.footnote, .semibold)).lineLimit(2).minimumScaleFactor(0.85)
+                Text(player.subtitle).font(.vz(.caption2)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
             }
             Spacer(minLength: 0)
             Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
@@ -181,6 +183,6 @@ struct NowPlayingRow: View {
                 .foregroundStyle(.white)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("در حال پخش: \(player.title)")
+        .accessibilityLabel((player.isPlaying ? "در حال پخش: " : "متوقف: ") + player.title)
     }
 }

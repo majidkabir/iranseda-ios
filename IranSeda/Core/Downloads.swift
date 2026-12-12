@@ -164,6 +164,8 @@ final class DownloadStore: ObservableObject {
         items.removeAll { $0.id == key }
         items.append(done)
         save()
+        // Felt even when the book page is not on screen; the last one of a batch is the one that counts.
+        if active.isEmpty { Haptics.success() }
     }
 
     func delete(_ item: DownloadedItem) {
