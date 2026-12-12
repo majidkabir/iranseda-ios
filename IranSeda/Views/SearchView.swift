@@ -25,11 +25,7 @@ struct SearchView: View {
                             Button { query = text } label: {
                                 Label(text, systemImage: "clock.arrow.circlepath").foregroundStyle(.primary)
                             }
-                        }
-                        .onDelete { offsets in
-                            var list = recent
-                            list.remove(atOffsets: offsets)
-                            recentText = list.joined(separator: "\n")
+                            .deleteSwipe { recentText = recent.filter { $0 != text }.joined(separator: "\n") }
                         }
                     } header: {
                         Text("جست‌وجوهای اخیر")
@@ -45,7 +41,7 @@ struct SearchView: View {
                 }
             } else if stations.isEmpty && found.isEmpty && !model.isSearching && model.searched == trimmed {
                 if failed.isEmpty {
-                    ContentUnavailableView.search(text: trimmed)
+                    NoResults(text: trimmed)
                 } else {
                     ContentUnavailableView {
                         Label("جست‌وجو انجام نشد", systemImage: "wifi.exclamationmark")

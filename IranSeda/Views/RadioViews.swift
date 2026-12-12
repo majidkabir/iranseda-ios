@@ -26,7 +26,7 @@ struct RadioView: View {
             .listStyle(.insetGrouped)
             .readableWidth()
             .overlay {
-                if shown.isEmpty { ContentUnavailableView.search(text: needle) }
+                if shown.isEmpty { NoResults(text: needle) }
             }
             .navigationDestination(item: $pageFor) { id in
                 if let channel = list.channels.first(where: { $0.id == id }) { ChannelView(channel: channel) }

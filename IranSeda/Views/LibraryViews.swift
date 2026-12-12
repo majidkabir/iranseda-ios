@@ -14,6 +14,7 @@ struct LibraryView: View {
     @EnvironmentObject private var nav: AppNav
     @State private var part: Part
     @State private var showSettings = Demo.screen == "settings"
+    @State private var editMode: EditMode = .inactive
 
     init() {
         let start: Part
@@ -45,7 +46,12 @@ struct LibraryView: View {
         .navigationTitle("کتابخانه")
         .toolbar {
             if part == .favorites && library.favorites.count > 1 {
-                ToolbarItem(placement: .topBarLeading) { EditButton() }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(editMode.isEditing ? "تمام" : "ترتیب") {
+                        withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+                    }
+                    .fontWeight(editMode.isEditing ? .semibold : .regular)
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
@@ -62,14 +68,17 @@ struct LibraryView: View {
         } else {
             List {
                 Section {
-                    ForEach(library.favorites) { SavedRow(item: $0) }
-                        .onDelete { library.removeFavorites(at: $0) }
-                        .onMove { library.moveFavorites(from: $0, to: $1) }
+                    ForEach(library.favorites) { item in
+                        SavedRow(item: item)
+                            .deleteSwipe { library.toggleFavorite(item) }
+                    }
+                    .onMove { library.moveFavorites(from: $0, to: $1) }
                 } footer: {
-                    Text(Format.fa(library.favorites.count) + " مورد · برای تغییر ترتیب، «ویرایش» را بزنید")
+                    Text(Format.fa(library.favorites.count) + " مورد · برای تغییر ترتیب، «ترتیب» را بزنید")
                 }
             }
             .listStyle(.insetGrouped)
+            .environment(\.editMode, $editMode)
             .readableWidth()
         }
     }
@@ -81,10 +90,10 @@ struct LibraryView: View {
         } else {
             List {
                 Section {
-                    ForEach(library.recents) { HistoryRow(item: $0) }
-                        .onDelete { offsets in
-                            for item in offsets.map({ library.recents[$0] }) { library.removeRecent(item) }
-                        }
+                    ForEach(library.recents) { item in
+                        HistoryRow(item: item)
+                            .deleteSwipe { library.removeRecent(item) }
+                    }
                 } footer: {
                     Text("برای حذف، ردیف را بکشید.")
                 }
@@ -131,10 +140,7 @@ struct LibraryView: View {
                         ForEach(albums[album] ?? []) { item in
                             Button { play(item) } label: { DownloadRow(item: item) }
                                 .buttonStyle(.plain)
-                        }
-                        .onDelete { offsets in
-                            let group = albums[album] ?? []
-                            for item in offsets.map({ group[$0] }) { downloads.delete(item) }
+                                .deleteSwipe { downloads.delete(item) }
                         }
                     } header: {
                         Text(album)

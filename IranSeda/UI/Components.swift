@@ -42,7 +42,23 @@ struct ReadableWidth: ViewModifier {
     }
 }
 
+/// "No results" in Persian (the system version is English-only, as iOS has no Persian interface).
+struct NoResults: View {
+    let text: String
+    var body: some View {
+        ContentUnavailableView("نتیجه‌ای برای «\(text)» پیدا نشد", systemImage: "magnifyingglass",
+                               description: Text("املای واژه را بررسی کنید یا واژهٔ دیگری بنویسید."))
+    }
+}
+
 extension View {
+    /// Swipe to delete with a Persian label.
+    func deleteSwipe(_ action: @escaping () -> Void) -> some View {
+        swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive, action: action) { Label("حذف", systemImage: "trash") }
+        }
+    }
+
     func readableWidth(_ max: CGFloat = 720) -> some View { modifier(ReadableWidth(max: max)) }
 }
 
