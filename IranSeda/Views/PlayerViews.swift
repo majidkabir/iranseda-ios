@@ -88,6 +88,8 @@ struct MiniPlayer: View {
         .gesture(DragGesture(minimumDistance: 16).onEnded { value in
             if value.translation.height < -24 { open() }
         })
+        // A bar this small cannot grow with the largest text sizes; the player itself does.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
 
@@ -213,7 +215,10 @@ struct NowPlayingView: View {
                 scrubber.padding(.top, 16)
             }
             transport.padding(.top, 6)
-            VolumeSlider().frame(height: 34).padding(.top, 4)
+            // The system volume slider draws nothing in the simulator, so demo screenshots leave it out.
+            if !Demo.isOn {
+                VolumeSlider().frame(height: 34).padding(.top, 4)
+            }
             options.padding(.top, 10)
         }
     }

@@ -104,7 +104,8 @@ struct SavedCard: View {
             nav.showPlayer = true
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Artwork(link: item.image, title: item.title, symbol: item.kind == .home ? "square.stack.fill" : "headphones")
+                // No title on the tile itself: it is printed right below, and the play bar sits on the tile.
+                Artwork(link: item.image, title: "", symbol: item.kind == .home ? "square.stack.fill" : "headphones")
                     .frame(width: size, height: size)
                     .overlay(alignment: .bottom) {
                         ZStack(alignment: .bottom) {

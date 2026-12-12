@@ -375,7 +375,7 @@ struct HubsScreen: View {
                 }
             }
         }
-        .navigationTitle("پایگاه‌ها")
+        .navigationTitle("کتاب و پادکست")
     }
 }
 

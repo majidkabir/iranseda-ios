@@ -38,6 +38,7 @@ final class AppNav: ObservableObject {
 
 struct RootView: View {
     @EnvironmentObject private var player: Player
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @StateObject private var nav = AppNav()
     @State private var linkFailure: String?
     @State private var hubs: [Hub] = []
@@ -48,9 +49,14 @@ struct RootView: View {
     var body: some View {
         tabs
             .environmentObject(nav)
+            // The tab-based TabView does not pass the asset accent on to its pages: set it here.
+            .tint(Self.accent)
+            .accentColor(Self.accent)
             .sheet(isPresented: $nav.showPlayer) {
                 NowPlayingView()
                     .environmentObject(nav)
+                    .tint(Self.accent)
+                    .accentColor(Self.accent)
                     .presentationDragIndicator(.visible)
                     .modifier(PlayerPresentation(namespace: playerZoom))
             }
@@ -78,6 +84,8 @@ struct RootView: View {
             }
     }
 
+    static let accent = Color("AccentColor")
+
     @ViewBuilder private var tabs: some View {
         if #available(iOS 18, *) {
             TabView(selection: $nav.tab) {
@@ -91,7 +99,7 @@ struct RootView: View {
                     page { LibraryView() }
                 }
                 // On iPad the sidebar lists every collection; on iPhone they stay on Home.
-                if !hubs.isEmpty {
+                if !hubs.isEmpty && sizeClass == .regular {
                     TabSection("کتاب، پادکست و بیشتر") {
                         ForEach(hubs) { hub in
                             Tab(hub.title, systemImage: hub.symbol ?? "square.stack.fill", value: RootTab.hub(hub.Id)) {
@@ -101,7 +109,7 @@ struct RootView: View {
                         }
                     }
                 }
-                Tab(value: RootTab.search, role: .search) {
+                Tab("جست‌وجو", systemImage: "magnifyingglass", value: RootTab.search, role: .search) {
                     page { SearchView(initialQuery: Demo.screen == "search" ? (UserDefaults.standard.string(forKey: "query") ?? "رادیو") : "") }
                 }
             }

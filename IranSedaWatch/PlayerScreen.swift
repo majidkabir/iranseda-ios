@@ -87,7 +87,8 @@ private struct PlayerControls: View {
             }
         }
         .padding(.horizontal, 4)
-        .padding(.top, 14)
+        // Clear of the sheet's close button, which sits in the top corner.
+        .padding(.top, 30)
     }
 
     private var playButton: some View {
