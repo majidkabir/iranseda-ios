@@ -76,14 +76,22 @@ enum API {
     private static let joins: [(String, String)] = [
         // word + plural / comparative suffix
         ("(\\p{Arabic}) (ها|های|هایی|هایم|هایت|هایش|هایمان|هایتان|هایشان|تر|ترین)(?=$|[^\\p{Arabic}])", "$1\u{200C}$2"),
+        // compound halves written apart: دسته بندی، سرمایه گذاری، حسن زاده، احمدی نژاد
+        ("(\\p{Arabic}) (بندی|بندها|گذاری|گذار|نژاد|زاده|پذیر|ناپذیر|پذیری)(?=$|[^\\p{Arabic}])", "$1\u{200C}$2"),
         // verb prefixes
         ("(^|[^\\p{Arabic}])(ن?می) (?=\\p{Arabic})", "$1$2\u{200C}"),
+        // "بی کلام" → "بی‌کلام"
+        ("(^|[^\\p{Arabic}])(بی) (?=\\p{Arabic}{2})", "$1$2\u{200C}"),
     ]
 
     static func tidyText(_ text: String) -> String {
         guard text.unicodeScalars.contains(where: { (0x0600...0x06FF).contains($0.value) }),
               !text.contains("://"), !text.hasPrefix("/") else { return text }
+        // Arabic letter forms the service sometimes uses → Persian ones.
         var out = Format.fa(text)
+            .replacingOccurrences(of: "ي", with: "ی")
+            .replacingOccurrences(of: "ى", with: "ی")
+            .replacingOccurrences(of: "ك", with: "ک")
         for (pattern, template) in joins {
             out = out.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
         }

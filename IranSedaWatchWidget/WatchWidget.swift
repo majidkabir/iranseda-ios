@@ -5,6 +5,10 @@ import WidgetKit
 struct WatchEntry: TimelineEntry {
     let date: Date
     let snapshot: WidgetSnapshot
+    /// Smart Stack: rise to the top when there is something to go on with.
+    var relevance: TimelineEntryRelevance? {
+        snapshot.recent != nil ? TimelineEntryRelevance(score: 50) : TimelineEntryRelevance(score: 0)
+    }
 }
 
 struct WatchProvider: TimelineProvider {
@@ -57,7 +61,7 @@ struct WatchWidgetView: View {
         .environment(\.layoutDirection, .rightToLeft)
         .widgetURL(entry?.url)
         .containerBackground(for: .widget) { Color.clear }
-        .accessibilityLabel(entry.map { ($0.isStation ? "پخش زنده " : "ادامه ") + $0.title } ?? "Seda+")
+        .accessibilityLabel(entry.map { ($0.isStation ? "پخش زنده " : "ادامهٔ ") + "«" + $0.title + "»" } ?? "Seda+")
     }
 }
 

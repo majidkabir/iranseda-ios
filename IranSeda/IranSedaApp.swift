@@ -9,17 +9,53 @@ struct IranSedaApp: App {
     init() {
         URLCache.shared = URLCache(memoryCapacity: 16 << 20, diskCapacity: 64 << 20)
         Typography.apply()
+        // Control Center, Lock Screen and widget buttons land here.
+        ControlActions.resume = {
+            if let item = Library.shared.recents.first(where: { $0.kind != .home }) { try await Playback.play(saved: item) }
+        }
+        ControlActions.toggle = {
+            if Player.shared.album != nil { Player.shared.toggle() }
+            else if let item = Library.shared.recents.first(where: { $0.kind != .home }) { try await Playback.play(saved: item) }
+        }
         Task.detached(priority: .background) { await ImageStore.shared.prune() }
     }
 
     var body: some Scene {
         WindowGroup {
             RootView()
+                // Vazirmatn for any text that does not name a font itself.
+                .font(.vz(.body))
                 .environmentObject(player)
                 .environmentObject(downloads)
                 .environmentObject(library)
                 .environment(\.layoutDirection, .rightToLeft)
                 .environment(\.locale, Locale(identifier: "fa"))
+        }
+        .commands { PlaybackCommands(player: player) }
+    }
+}
+
+/// iPad keyboard: space plays and pauses, arrows skip, as in Apple Podcasts.
+private struct PlaybackCommands: Commands {
+    @ObservedObject var player: Player
+    var body: some Commands {
+        CommandMenu("پخش") {
+            Button(player.isPlaying ? "مکث" : "پخش") { player.toggle() }
+                .keyboardShortcut(.space, modifiers: [])
+                .disabled(player.album == nil)
+            Button("۱۵ ثانیه عقب") { player.skip(-15) }
+                .keyboardShortcut(.rightArrow, modifiers: .command)
+                .disabled(player.album == nil || player.isLive)
+            Button("۱۵ ثانیه جلو") { player.skip(15) }
+                .keyboardShortcut(.leftArrow, modifiers: .command)
+                .disabled(player.album == nil || player.isLive)
+            Divider()
+            Button("بخش قبلی") { player.previous() }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
+                .disabled(!player.hasPrevious)
+            Button("بخش بعدی") { player.next() }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
+                .disabled(!player.hasNext)
         }
     }
 }
@@ -34,6 +70,25 @@ enum RootTab: Hashable {
 final class AppNav: ObservableObject {
     @Published var showPlayer = false
     @Published var tab: RootTab = .home
+    /// A page to open in the current tab (from the player's "go to book").
+    @Published var pendingPage: SavedItem?
+}
+
+/// Opens `AppNav.pendingPage` in the tab that is showing.
+private struct PendingPageHost: ViewModifier {
+    let tab: RootTab
+    @EnvironmentObject private var nav: AppNav
+    @State private var page: SavedItem?
+
+    func body(content: Content) -> some View {
+        content
+            .navigationDestination(item: $page) { SavedItemDestination(item: $0) }
+            .onChange(of: nav.pendingPage) { _, new in
+                guard let new, nav.tab == tab else { return }
+                page = new
+                nav.pendingPage = nil
+            }
+    }
 }
 
 struct RootView: View {
@@ -47,18 +102,20 @@ struct RootView: View {
     init() {}
 
     var body: some View {
+        let regular = sizeClass == .regular
         tabs
             .environmentObject(nav)
             // The tab-based TabView does not pass the asset accent on to its pages: set it here.
             .tint(Self.accent)
             .accentColor(Self.accent)
-            .sheet(isPresented: $nav.showPlayer) {
-                NowPlayingView()
-                    .environmentObject(nav)
-                    .tint(Self.accent)
-                    .accentColor(Self.accent)
-                    .presentationDragIndicator(.visible)
-                    .modifier(PlayerPresentation(namespace: playerZoom))
+            // Two-finger double tap plays and pauses from anywhere, as VoiceOver users expect.
+            .accessibilityAction(.magicTap) { if player.album != nil { player.toggle() } }
+            // iPhone: a sheet that grows out of the mini player. iPad: the whole screen.
+            .sheet(isPresented: Binding(get: { nav.showPlayer && !regular }, set: { nav.showPlayer = $0 })) {
+                playerScreen.presentationDragIndicator(.visible)
+            }
+            .fullScreenCover(isPresented: Binding(get: { nav.showPlayer && regular }, set: { nav.showPlayer = $0 })) {
+                playerScreen
             }
             .task {
                 switch Demo.screen {
@@ -73,6 +130,8 @@ struct RootView: View {
                 if let config = try? await API.get(InitConfig.self, API.initPath) {
                     hubs = config.Base.filter { $0.UrlType == "base" && !$0.tabs.isEmpty }
                 }
+                // Siri and Spotlight learn the station names for "Play <station> in Seda+".
+                SedaShortcuts.updateAppShortcutParameters()
             }
             .onOpenURL { url in open(url) }
             .alert("پخش نشد", isPresented: Binding(
@@ -86,47 +145,56 @@ struct RootView: View {
 
     static let accent = Color("AccentColor")
 
+    private var playerScreen: some View {
+        NowPlayingView()
+            .font(.vz(.body))
+            .environmentObject(nav)
+            .tint(Self.accent)
+            .accentColor(Self.accent)
+            .modifier(PlayerPresentation(namespace: playerZoom))
+    }
+
     @ViewBuilder private var tabs: some View {
         if #available(iOS 18, *) {
             TabView(selection: $nav.tab) {
                 Tab("خانه", systemImage: "house.fill", value: RootTab.home) {
-                    page { demoRoot ?? AnyView(HomeView()) }
+                    page(.home) { demoRoot ?? AnyView(HomeView()) }
                 }
                 Tab("رادیو", systemImage: "dot.radiowaves.left.and.right", value: RootTab.radio) {
-                    page { RadioView() }
+                    page(.radio) { RadioView() }
                 }
                 Tab("کتابخانه", systemImage: "books.vertical.fill", value: RootTab.library) {
-                    page { LibraryView() }
+                    page(.library) { LibraryView() }
                 }
                 // On iPad the sidebar lists every collection; on iPhone they stay on Home.
                 if !hubs.isEmpty && sizeClass == .regular {
                     TabSection("کتاب، پادکست و بیشتر") {
                         ForEach(hubs) { hub in
                             Tab(hub.title, systemImage: hub.symbol ?? "rectangle.stack.fill", value: RootTab.hub(hub.Id)) {
-                                page { HubView(hub: hub) }
+                                page(.hub(hub.Id)) { HubView(hub: hub) }
                             }
                             .defaultVisibility(.hidden, for: .tabBar)
                         }
                     }
                 }
                 Tab("جست‌وجو", systemImage: "magnifyingglass", value: RootTab.search, role: .search) {
-                    page { SearchView(initialQuery: Demo.screen == "search" ? (UserDefaults.standard.string(forKey: "query") ?? "رادیو") : "") }
+                    page(.search) { SearchView(initialQuery: Demo.screen == "search" ? (UserDefaults.standard.string(forKey: "query") ?? "رادیو") : "") }
                 }
             }
             .tabViewStyle(.sidebarAdaptable)
             .modifier(MiniPlayerHost(namespace: playerZoom))
         } else {
             TabView(selection: $nav.tab) {
-                page { demoRoot ?? AnyView(HomeView()) }
+                page(.home) { demoRoot ?? AnyView(HomeView()) }
                     .tabItem { Label("خانه", systemImage: "house.fill") }
                     .tag(RootTab.home)
-                page { RadioView() }
+                page(.radio) { RadioView() }
                     .tabItem { Label("رادیو", systemImage: "dot.radiowaves.left.and.right") }
                     .tag(RootTab.radio)
-                page { LibraryView() }
+                page(.library) { LibraryView() }
                     .tabItem { Label("کتابخانه", systemImage: "books.vertical.fill") }
                     .tag(RootTab.library)
-                page { SearchView() }
+                page(.search) { SearchView() }
                     .tabItem { Label("جست‌وجو", systemImage: "magnifyingglass") }
                     .tag(RootTab.search)
             }
@@ -149,8 +217,8 @@ struct RootView: View {
         }
     }
 
-    private func page<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        NavigationStack { content() }
+    private func page<Content: View>(_ tab: RootTab, @ViewBuilder _ content: () -> Content) -> some View {
+        NavigationStack { content().modifier(PendingPageHost(tab: tab)).modifier(SoftBottomEdge()) }
             .modifier(LegacyMiniPlayer(namespace: playerZoom))
     }
 
@@ -239,14 +307,13 @@ private struct ZoomSource: ViewModifier {
     }
 }
 
-/// The player grows out of the mini player; on iPad it takes a page-sized sheet.
+/// The player grows out of the mini player.
 private struct PlayerPresentation: ViewModifier {
     let namespace: Namespace.ID
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
             content
                 .navigationTransition(.zoom(sourceID: "player", in: namespace))
-                .presentationSizing(.page)
         } else {
             content
         }

@@ -53,7 +53,7 @@ struct DetailView: View {
                                 LinkDestination(urlType: item.urlType.isEmpty ? "9" : item.urlType, url: item.URL, title: item.title)
                             } label: {
                                 HStack(spacing: 12) {
-                                    Artwork(link: item.image, title: item.title, symbol: "headphones")
+                                    Artwork(link: item.image, title: "", symbol: "headphones")
                                         .frame(width: 48, height: 48)
                                         .clipShape(RoundedRectangle(cornerRadius: 10))
                                     Text(item.title).lineLimit(2)
@@ -64,6 +64,7 @@ struct DetailView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .contentMargins(.top, 4, for: .scrollContent)
             .modifier(TitleOnScroll(shown: $titleShown, threshold: wide ? -1 : 300))
             }
             .navigationTitle(titleShown || wide ? detail.displayTitle : "")
@@ -94,7 +95,6 @@ struct DetailView: View {
                         player.toggle()
                     } else {
                         player.play(detail, at: finished ? start : (resumeAt ?? start), source: saved)
-                        nav.showPlayer = true
                     }
                 } label: {
                     Label(on ? (player.isPlaying ? "مکث" : "ادامه") : (resumeAt != nil && !finished ? "ادامه" : "پخش"),
@@ -103,9 +103,10 @@ struct DetailView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(ProminentButtonStyle())
+                .accessibilityAddTraits(.startsMediaSession)
                 .disabled(detail.items.isEmpty)
                 .contextMenu {
-                    Button { player.play(detail, at: start, source: saved); nav.showPlayer = true } label: {
+                    Button { player.play(detail, at: start, source: saved) } label: {
                         Label("پخش از ابتدا", systemImage: "backward.end")
                     }
                 }
@@ -115,7 +116,7 @@ struct DetailView: View {
                     let done = detail.items.filter { downloads.isDownloaded($0) }.count
                     Label("در حال دانلود " + Format.fa(done + 1) + " از " + Format.fa(done + running), systemImage: "arrow.down.circle.dotted")
                         .labelStyle(.titleAndIcon)
-                        .font(.headline)
+                        .font(.vz(.headline))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 50)
                 } else if !downloadable.isEmpty {
@@ -135,7 +136,7 @@ struct DetailView: View {
             if let resumeAt, !finished, !on, detail.items.indices.contains(resumeAt) {
                 let track = detail.items[resumeAt]
                 Text("از «" + (track.name.isEmpty ? Format.fa(resumeAt + 1) : track.name) + "»" + remaining(track))
-                    .font(.footnote)
+                    .font(.vz(.footnote))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -179,20 +180,18 @@ private struct TrackRow: View {
                     PlayGlyph(playing: player.isPlaying, active: isCurrent)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track.name.isEmpty ? detail.displayTitle : track.name)
-                            .font(.body.weight(isCurrent ? .semibold : .regular))
+                            .font(.vz(.body, isCurrent ? .semibold : .regular))
                             .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
                             .lineLimit(2)
                         if total > 0, let heard {
-                            // Started earlier: what is left, with a thin bar.
-                            HStack(spacing: 6) {
-                                ProgressLine(value: heard / total).frame(width: 44, height: 4)
-                                Text(Format.clock(max(total - heard, 0)) + " مانده")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
+                            // Started earlier: what is left, with the thin bar every list uses.
+                            Text(Format.clock(max(total - heard, 0)) + " مانده")
+                                .font(.vz(.caption).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            RowProgress(value: heard / total)
                         } else {
                             Text(Format.duration(ms: track.duration))
-                                .font(.caption.monospacedDigit())
+                                .font(.vz(.caption).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -203,6 +202,7 @@ private struct TrackRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel(track.name.isEmpty ? detail.displayTitle : track.name)
             .accessibilityValue(a11yValue(total: total, heard: heard))
+            .accessibilityAddTraits(.startsMediaSession)
 
             downloadControl
         }
@@ -220,31 +220,18 @@ private struct TrackRow: View {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 44, height: 44)
-                .accessibilityLabel("دانلود شده")
+                .accessibilityLabel((track.name.isEmpty ? detail.displayTitle : track.name) + "، دانلود شده")
         } else if let fraction = downloads.fraction(for: track) {
-            Button { downloads.cancel(track) } label: {
-                ZStack {
-                    Circle().stroke(.quaternary, lineWidth: 3)
-                    Circle().trim(from: 0, to: max(0.03, fraction))
-                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                    Image(systemName: "stop.fill").font(.system(size: 9)).foregroundStyle(.tint)
-                }
-                .frame(width: 24, height: 24)
-                .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("لغو دانلود")
-            .accessibilityValue(Format.fa(Int(fraction * 100)) + " درصد")
+            DownloadRing(fraction: fraction, title: (track.name.isEmpty ? detail.displayTitle : track.name)) { downloads.cancel(track) }
         } else if downloads.canDownload(track) {
             Button {
                 Haptics.tap()
                 downloads.download(track, from: detail)
             } label: {
-                Image(systemName: "arrow.down.circle").font(.title3).frame(width: 44, height: 44)
+                Image(systemName: "arrow.down.circle").font(.vz(.title3)).frame(width: 44, height: 44)
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel("دانلود")
+            .accessibilityLabel("دانلود " + (track.name.isEmpty ? detail.displayTitle : track.name))
         }
     }
 }
@@ -255,6 +242,7 @@ struct HomeInfoView: View {
     let url: String
     let title: String
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var titleShown = false
 
     var body: some View {
         Loader(load: { try await API.get(HomeInfo.self, url) }) { info in
@@ -272,10 +260,10 @@ struct HomeInfoView: View {
                             .shadow(color: .black.opacity(0.18), radius: 14, y: 8)
                         Text(name).font(.display(.title2)).multilineTextAlignment(.center)
                         if !info.radioName.isEmpty {
-                            Text(info.radioName).font(.subheadline).foregroundStyle(.secondary)
+                            Text(info.radioName).font(.vz(.subheadline)).foregroundStyle(.secondary)
                         }
                         if !info.abstract.isEmpty {
-                            Text(info.abstract).font(.callout).foregroundStyle(.primary.opacity(0.85))
+                            Text(info.abstract).font(.vz(.callout)).foregroundStyle(.primary.opacity(0.85))
                                 .multilineTextAlignment(.center).lineLimit(4)
                         }
                     }
@@ -307,11 +295,13 @@ struct HomeInfoView: View {
             }
             .listStyle(.insetGrouped)
             .readableWidth()
+            .contentMargins(.top, 4, for: .scrollContent)
+            .modifier(TitleOnScroll(shown: $titleShown, threshold: 240))
+            .navigationTitle(titleShown ? name : "")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { FavoriteButton(item: saved) }
             }
         }
-        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -345,16 +335,12 @@ private struct LatestEpisodes: View {
     @State private var loaded = false
 
     var body: some View {
-        Section {
-            if !loaded {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 60)
-            }
-            if let first = rows.first, !first.link.isEmpty {
-                // The series' one obvious action: play the newest (or first) episode.
+        if let first = rows.first, !first.link.isEmpty {
+            // The series' one obvious action, right under its introduction: play the newest (or first) episode.
+            Section {
                 AsyncButton {
                     let saved = SavedItem(kind: first.play ? .play : .detail, url: first.link, title: first.title, subtitle: seriesName, image: "")
                     try await Playback.play(link: first.link, source: saved)
-                    nav.showPlayer = true
                 } label: {
                     Label("پخش «" + first.title + "»", systemImage: "play.fill")
                         .labelStyle(.titleAndIcon)
@@ -362,8 +348,16 @@ private struct LatestEpisodes: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(ProminentButtonStyle())
+                .accessibilityAddTraits(.startsMediaSession)
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            }
+            .listSectionSpacing(.compact)
+        }
+        Section {
+            if !loaded {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 60)
             }
             ForEach(Array(rows.prefix(5).enumerated()), id: \.offset) { _, row in
                 if row.play {
@@ -373,9 +367,9 @@ private struct LatestEpisodes: View {
                         LinkDestination(urlType: row.urlType, url: row.link, title: row.title)
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(row.title).font(.body.weight(.medium)).lineLimit(2)
+                            Text(row.title).font(.vz(.body, .medium)).lineLimit(2)
                             if !row.subtitle.isEmpty {
-                                Text(row.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text(row.subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }
                         .frame(minHeight: 44)
@@ -391,7 +385,7 @@ private struct LatestEpisodes: View {
                     }
                 } label: {
                     Text("همهٔ " + tab.title + (total > 0 ? " (" + Format.fa(total) + ")" : ""))
-                        .font(.body.weight(.semibold))
+                        .font(.vz(.body, .semibold))
                         .foregroundStyle(Color.accentColor)
                 }
             }
@@ -433,15 +427,13 @@ private struct EpisodeRow: View {
                 PlayGlyph(playing: player.isPlaying, active: on)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(.body.weight(on ? .semibold : .medium))
+                        .font(.vz(.body, on ? .semibold : .medium))
                         .foregroundStyle(on ? Color.accentColor : Color.primary)
-                    HStack(spacing: 6) {
-                        if let done, done < 0.99 {
-                            ProgressLine(value: done).frame(width: 40, height: 4)
-                        }
-                        if !subtitle.isEmpty {
-                            Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
+                    if !subtitle.isEmpty {
+                        Text(subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if let done, done > 0, done < 0.99 {
+                        RowProgress(value: done)
                     }
                 }
                 Spacer(minLength: 0)
@@ -455,7 +447,9 @@ private struct EpisodeRow: View {
         }
         .buttonStyle(.plain)
         .disabled(link.isEmpty)
-        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : "")
+        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف")
+                            : (done.map { $0 >= 0.99 ? "شنیده‌شده" : ($0 > 0 ? Format.fa(Int($0 * 100)) + "٪ شنیده‌شده" : "") } ?? ""))
+        .accessibilityAddTraits(.startsMediaSession)
     }
 }
 
@@ -494,7 +488,7 @@ struct EpisodesView: View {
             }
         }
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -506,6 +500,8 @@ private struct HeroBlock<Actions: View>: View {
     @Binding var expanded: Bool
     @ViewBuilder let actions: () -> Actions
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var fullHeight: CGFloat = 0
+    @State private var shownHeight: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 16) {
@@ -518,9 +514,10 @@ private struct HeroBlock<Actions: View>: View {
                     .accessibilityAddTraits(.isHeader)
                 // Writer, narrator, translator: the role small and grey, the name clear.
                 ForEach(detail.creditPairs, id: \.self) { credit in
-                    (Text(credit.role + ": ").foregroundStyle(.secondary) + Text(credit.names).foregroundStyle(.primary).fontWeight(.medium))
-                        .font(.subheadline)
+                    (Text(credit.role + ": ").foregroundStyle(.secondary) + Text(credit.names).foregroundStyle(.primary).font(.vz(.subheadline, .medium)))
+                        .font(.vz(.subheadline))
                         .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             actions()
@@ -528,13 +525,23 @@ private struct HeroBlock<Actions: View>: View {
             if !about.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(about)
-                        .font(.callout)
+                        .font(.vz(.callout))
                         .foregroundStyle(.primary.opacity(0.85))
                         .lineSpacing(3)
                         .lineLimit(expanded ? nil : 4)
-                    Button(expanded ? "کمتر" : "بیشتر") { withAnimation(.snappy) { expanded.toggle() } }
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.borderless)
+                        // "More" only when the text is actually cut.
+                        .background {
+                            Text(about).font(.vz(.callout)).lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .hidden()
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                        }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+                    if expanded || fullHeight > shownHeight + 2 {
+                        Button(expanded ? "کمتر" : "بیشتر") { withAnimation(.snappy) { expanded.toggle() } }
+                            .font(.vz(.subheadline, .semibold))
+                            .buttonStyle(.borderless)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

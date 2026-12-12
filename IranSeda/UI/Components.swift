@@ -15,6 +15,35 @@ extension Font {
         }
         return .custom(heavy ? "Vazirmatn-ExtraBold" : "Vazirmatn-Bold", size: size, relativeTo: style)
     }
+
+    /// Body text in Vazirmatn, the same face as the headings, scaling with Dynamic Type.
+    /// One Persian typeface across the app instead of Vazirmatn headings over SF Arabic text.
+    static func vz(_ style: Font.TextStyle, _ weight: Font.Weight? = nil) -> Font {
+        let size: CGFloat
+        var w = weight
+        switch style {
+        case .largeTitle: size = 34
+        case .title: size = 28
+        case .title2: size = 22
+        case .title3: size = 20
+        case .headline: size = 17; w = w ?? .semibold
+        case .subheadline: size = 15
+        case .callout: size = 16
+        case .footnote: size = 13
+        case .caption: size = 12
+        case .caption2: size = 11
+        default: size = 17
+        }
+        let face: String
+        switch w ?? .regular {
+        case .medium: face = "Vazirmatn-Medium"
+        case .semibold: face = "Vazirmatn-SemiBold"
+        case .bold: face = "Vazirmatn-Bold"
+        case .heavy, .black: face = "Vazirmatn-ExtraBold"
+        default: face = "Vazirmatn-Regular"
+        }
+        return .custom(face, size: size, relativeTo: style)
+    }
 }
 
 enum Typography {
@@ -87,18 +116,19 @@ struct SectionHeader<Destination: View>: View {
     let title: String
     var more: String = ""
     @ViewBuilder var destination: () -> Destination
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.display(.title3)).accessibilityAddTraits(.isHeader)
+            Text(title).font(.display(sizeClass == .regular ? .title2 : .title3)).accessibilityAddTraits(.isHeader)
             Spacer()
             if !more.isEmpty {
                 NavigationLink(destination: destination) {
                     HStack(spacing: 3) {
                         Text(more)
-                        Image(systemName: "chevron.forward").font(.caption.bold())
+                        Image(systemName: "chevron.forward").font(.vz(.caption, .bold))
                     }
-                    .font(.subheadline.weight(.semibold))
+                    .font(.vz(.subheadline, .semibold))
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
@@ -189,12 +219,12 @@ struct VoiceLine: View {
             Group {
                 if !shown.isEmpty {
                     Text(shown)
-                        .font(.caption)
+                        .font(.vz(.caption))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .transition(.opacity)
                 } else if reserveSpace {
-                    Text(" ").font(.caption).accessibilityHidden(true)
+                    Text(" ").font(.vz(.caption)).accessibilityHidden(true)
                 }
             }
             .task(id: link) {
@@ -243,4 +273,41 @@ extension View {
             self
         }
     }
+}
+
+/// A download in progress: a ring that fills, with a stop square to cancel. Used on the book page and in the Library.
+struct DownloadRing: View {
+    let fraction: Double
+    let title: String
+    let cancel: () -> Void
+
+    var body: some View {
+        Button(action: cancel) {
+            ZStack {
+                Circle().stroke(.quaternary, lineWidth: 3)
+                Circle().trim(from: 0, to: max(0.03, fraction))
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Image(systemName: "stop.fill").font(.system(size: 9)).foregroundStyle(.tint)
+            }
+            .frame(width: 24, height: 24)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("لغو دانلود " + title)
+        .accessibilityValue(Format.fa(Int(fraction * 100)) + " درصد")
+    }
+}
+
+/// Large titles on iPhone; on iPad, where content sits in a centred column, an inline title lines up better.
+struct AdaptiveLargeTitle: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    func body(content: Content) -> some View {
+        content.toolbarTitleDisplayMode(sizeClass == .regular ? .inline : .inlineLarge)
+    }
+}
+
+extension View {
+    func adaptiveLargeTitle() -> some View { modifier(AdaptiveLargeTitle()) }
 }

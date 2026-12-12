@@ -39,7 +39,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             }
             stations.updateSections([CPListSection(items: Array(items))])
         } else {
-            stations.emptyViewTitleVariants = ["بارگیری نشد"]
+            stations.emptyViewTitleVariants = ["بار نشد"]
         }
     }
 

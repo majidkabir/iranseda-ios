@@ -7,6 +7,7 @@ struct MiniPlayer: View {
     let style: Style
     let open: () -> Void
     @EnvironmentObject private var player: Player
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: 10) {
@@ -18,12 +19,14 @@ struct MiniPlayer: View {
                         .clipShape(RoundedRectangle(cornerRadius: style == .accessory ? 7 : 9))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(Format.dropLiveTag(player.title))
-                            .font(.subheadline.weight(.semibold))
+                            .font(.vz(.subheadline, .semibold))
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        // At the largest sizes there is room for the title only.
                         if player.isLive {
                             LiveBadge(compact: true)
-                        } else {
-                            Text(player.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        } else if !typeSize.isAccessibilitySize {
+                            Text(player.subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 0)
@@ -33,6 +36,10 @@ struct MiniPlayer: View {
             .buttonStyle(.plain)
             .accessibilityLabel("پخش‌کننده: \(Format.dropLiveTag(player.title))")
             .accessibilityHint("برای باز کردن پخش‌کننده بزنید")
+            .accessibilityAction(named: "۱۵ ثانیه عقب") { player.skip(-15) }
+            .accessibilityShowsLargeContentViewer {
+                Label(Format.dropLiveTag(player.title), systemImage: player.isLive ? "dot.radiowaves.left.and.right" : "headphones")
+            }
 
             Button {
                 Haptics.tap()
@@ -43,7 +50,7 @@ struct MiniPlayer: View {
                         ProgressView()
                     } else {
                         Image(systemName: player.isPlaying ? (player.isLive ? "stop.fill" : "pause.fill") : "play.fill")
-                            .font(.title3)
+                            .font(.vz(.title3))
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
@@ -52,6 +59,11 @@ struct MiniPlayer: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(player.isPlaying ? (player.isLive ? "توقف" : "مکث") : "پخش")
+            .accessibilityAddTraits(.startsMediaSession)
+            .accessibilityShowsLargeContentViewer {
+                Label(player.isPlaying ? (player.isLive ? "توقف" : "مکث") : "پخش",
+                      systemImage: player.isPlaying ? (player.isLive ? "stop.fill" : "pause.fill") : "play.fill")
+            }
 
             if !player.isLive {
                 Button {
@@ -64,9 +76,11 @@ struct MiniPlayer: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("۱۵ ثانیه جلو")
+                .accessibilityShowsLargeContentViewer { Label("۱۵ ثانیه جلو", systemImage: "goforward.15") }
             }
         }
-        .frame(maxWidth: 620)
+        // The floating capsule stays a comfortable width; the tab-bar accessory spans its bar.
+        .frame(maxWidth: style == .floating ? 620 : .infinity)
         .frame(maxWidth: .infinity)
         .padding(.leading, style == .accessory ? 10 : 8)
         .padding(.trailing, 4)
@@ -89,13 +103,14 @@ struct MiniPlayer: View {
         .gesture(DragGesture(minimumDistance: 16).onEnded { value in
             if value.translation.height < -24 { open() }
         })
-        // A bar this small cannot grow with the largest text sizes; the player itself does.
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        // A bar this small grows only so far; long-press shows the large content viewer, and the player itself scales fully.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 }
 
-/// A skip arrow with Persian "۱۵". Clockwise means forward everywhere, like a clock, so the
-/// arrows themselves are not mirrored; their places in the row follow the reading direction.
+/// A skip arrow with Persian "۱۵". The whole transport row follows the reading direction
+/// (Apple HIG, Right to left: icons that show forward or backward motion flip), so "forward"
+/// sits on the left and its arrow turns to the left, like "next" beside it. The number is not mirrored.
 struct SkipGlyph: View {
     let forward: Bool
     var size: CGFloat = 34
@@ -103,29 +118,27 @@ struct SkipGlyph: View {
         ZStack {
             Image(systemName: forward ? "goforward" : "gobackward")
                 .font(.system(size: size, weight: .regular))
+                .flipsForRightToLeftLayoutDirection(true)
             Text("۱۵").font(.system(size: size * 0.33, weight: .bold)).offset(y: size * 0.03)
         }
         .accessibilityHidden(true)
     }
 }
 
-/// A thin progress bar that fills in the reading direction.
-struct ProgressLine: View {
+/// How much of a file is heard, under a row's subtitle: the same 3 pt line in every list.
+struct RowProgress: View {
     let value: Double
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary)
-                Capsule().fill(Color.accentColor).frame(width: max(2, geo.size.width * min(max(value, 0), 1)))
-            }
-        }
-        .accessibilityHidden(true)
+        ProgressLine(value: value).frame(maxWidth: 120).frame(height: 3).padding(.top, 2)
     }
 }
+
 
 /// "● زنده" with a gently pulsing dot.
 struct LiveBadge: View {
     var compact = false
+    /// White on red, for tinted backgrounds where red text would not stand out.
+    var filled = false
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: "circle.fill")
@@ -133,8 +146,11 @@ struct LiveBadge: View {
                 .pulsing()
             Text("زنده")
         }
-        .font((compact ? Font.caption : .subheadline).weight(.bold))
-        .foregroundStyle(Theme.live)
+        .font(.vz(compact ? .caption : .subheadline, .bold))
+        .foregroundStyle(filled ? Color.white : Theme.live)
+        .padding(.horizontal, filled ? 8 : 0)
+        .padding(.vertical, filled ? 3 : 0)
+        .background { if filled { Capsule().fill(Theme.liveFill) } }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("پخش زنده")
     }
@@ -149,21 +165,25 @@ struct NowPlayingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragValue: Double?
     @State private var showQueue = false
-    @State private var openSource = false
+    @EnvironmentObject private var nav: AppNav
     @State private var tint: Color = .clear
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title3) private var routeSize: CGFloat = 24
+    @ScaledMetric(relativeTo: .largeTitle) private var playSize: CGFloat = 76
+    @ScaledMetric(relativeTo: .title2) private var skipSize: CGFloat = 34
+    @ScaledMetric(relativeTo: .title3) private var optionSize: CGFloat = 22
 
     private let sleepOptions = [15, 30, 45, 60]
 
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
-                let wide = geo.size.width > 640 && geo.size.width > geo.size.height * 0.9
+                // iPad (and big landscape phones): artwork beside the controls.
+                let wide = geo.size.width >= 700 && !typeSize.isAccessibilitySize
                 Group {
                     if wide {
                         HStack(spacing: 48) {
-                            artwork(max: min(geo.size.height * 0.62, 460))
+                            artwork(max: min(geo.size.height * 0.62, geo.size.width * 0.42, 520))
                                 .frame(maxWidth: .infinity)
                             VStack(spacing: 0) {
                                 Spacer()
@@ -184,13 +204,13 @@ struct NowPlayingView: View {
                             .padding(.vertical, 12)
                         }
                     } else {
-                        let side = sizeClass == .regular ? min(geo.size.width - 96, geo.size.height * 0.5)
-                                                         : min(geo.size.width - 64, geo.size.height * 0.42, 340)
+                        let side = min(geo.size.width - 48, geo.size.height * 0.45, 360)
                         VStack(spacing: 0) {
-                            Spacer(minLength: 8)
+                            Spacer(minLength: 8).frame(maxHeight: 24)
                             artwork(max: side)
-                            Spacer(minLength: 16)
+                            Spacer(minLength: 20)
                             controls.padding(.horizontal, 24).padding(.bottom, 10)
+                            Spacer(minLength: 0).frame(maxHeight: 24)
                         }
                         .frame(maxWidth: sizeClass == .regular ? 560 : .infinity)
                     }
@@ -200,9 +220,19 @@ struct NowPlayingView: View {
             .background { background.ignoresSafeArea() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { moreMenu }
-            }
-            .navigationDestination(isPresented: $openSource) {
-                if let source = player.source { SavedItemDestination(item: source) }
+                // Full screen on iPad has no sheet grabber: a close button instead.
+                if sizeClass == .regular {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { dismiss() } label: {
+                            Image(systemName: "chevron.down").font(.vz(.body, .semibold))
+                                .frame(width: 44, height: 44)
+                                .modifier(GlassCircle(inToolbar: true))
+                        }
+                        .tint(.primary)
+                        .keyboardShortcut(.escape, modifiers: [])
+                        .accessibilityLabel("بستن پخش‌کننده")
+                    }
+                }
             }
             .sheet(isPresented: $showQueue) { QueueView().presentationDetents([.medium, .large]) }
             .onChange(of: player.album == nil) { _, stopped in if stopped { dismiss() } }
@@ -217,11 +247,13 @@ struct NowPlayingView: View {
         .environment(\.layoutDirection, .rightToLeft)
     }
 
-    /// Colour from the artwork, fading into the page.
+    /// Colour from the artwork, fading into the page, over the app's girih lattice.
     private var background: some View {
         ZStack {
             Color(.systemBackground)
             LinearGradient(colors: [tint.opacity(0.55), tint.opacity(0.18), .clear], startPoint: .top, endPoint: .bottom)
+            DriftingGirih(color: tint, moving: player.isPlaying && !reduceMotion)
+                .mask(LinearGradient(colors: [.black, .black.opacity(0.4), .clear], startPoint: .top, endPoint: .center))
         }
         .animation(.easeInOut(duration: 0.6), value: tint)
     }
@@ -240,9 +272,9 @@ struct NowPlayingView: View {
         VStack(spacing: 0) {
             header
             if player.isLive {
-                LiveNowNext().padding(.top, 14)
+                LiveNowNext().padding(.top, 16)
             } else {
-                scrubber.padding(.top, 16)
+                scrubber.padding(.top, 20)
             }
             transport.padding(.top, 6)
             // The system volume slider draws nothing in the simulator, so demo screenshots leave it out.
@@ -259,7 +291,7 @@ struct NowPlayingView: View {
         let layout = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         return layout {
             Button {
-                if player.source != nil { openSource = true }
+                openSource()
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(Format.dropLiveTag(player.title))
@@ -271,11 +303,11 @@ struct NowPlayingView: View {
                         Text(player.isLive ? (player.source?.title ?? player.subtitle) : player.subtitle)
                             .lineLimit(big ? 2 : 1)
                         if player.source != nil {
-                            Image(systemName: "chevron.forward").font(.caption2.bold())
+                            Image(systemName: "chevron.forward").font(.vz(.caption2, .bold))
                         }
                     }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(.vz(.subheadline))
+                    .foregroundStyle(.primary.opacity(0.7))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -286,9 +318,9 @@ struct NowPlayingView: View {
 
             if let source = player.source {
                 FavoriteButton(item: source)
-                    .font(.title3)
+                    .font(.vz(.title3))
                     .frame(width: 44, height: 44)
-                    .background(.thinMaterial, in: Circle())
+                    .modifier(GlassCircle())
             }
         }
     }
@@ -306,7 +338,8 @@ struct NowPlayingView: View {
                     }
                 }
             )
-            .tint(.accentColor)
+            // The player is coloured by its artwork only; the bar stays neutral.
+            .tint(.primary)
             .accessibilityLabel("موقعیت پخش")
             .accessibilityValue(Format.spoken(shown) + " از " + Format.spoken(player.duration))
             .accessibilityAdjustableAction { direction in
@@ -323,22 +356,23 @@ struct NowPlayingView: View {
                 if let count = player.album?.items.count, count > 1 {
                     Text("بخش " + Format.fa(player.index + 1) + " از " + Format.fa(count))
                         .foregroundStyle(.primary.opacity(0.7))
-                    if player.rate != 1 { Text(Self.speedLabel(player.rate)).foregroundStyle(Color.accentColor) }
+                    if player.rate != 1 { Text(Self.speedLabel(player.rate)).foregroundStyle(.primary) }
                     Spacer()
                 } else if player.rate != 1 {
-                    Text(Self.speedLabel(player.rate)).foregroundStyle(Color.accentColor)
+                    Text(Self.speedLabel(player.rate)).foregroundStyle(.primary)
                     Spacer()
                 }
                 Text("−" + Format.clock(max(player.duration - shown, 0) / Double(player.rate)))
             }
-            .font(.caption.monospacedDigit().weight(.medium))
-            .foregroundStyle(.secondary)
+            .font(.vz(.footnote, .medium).monospacedDigit())
+            .foregroundStyle(.primary.opacity(0.7))
         }
     }
 
     private var transport: some View {
-        // Ordered controls follow the reading direction (Apple's RTL guidance): "previous" sits on the
-        // right and points right, "next" on the left. The numbers stay Persian.
+        // The row follows the reading direction (Apple HIG, Right to left): "previous" and "back 15"
+        // sit on the right and point right; "forward 15" and "next" on the left and point left.
+        // Play keeps its universal shape. The numbers stay Persian.
         HStack(spacing: 0) {
             if !player.isLive {
                 control("backward.end.fill", label: "بخش قبلی", size: .title2, enabled: player.hasPrevious) { player.previous() }
@@ -354,16 +388,17 @@ struct NowPlayingView: View {
                         ProgressView().tint(Color(.systemBackground))
                     } else {
                         Image(systemName: player.isPlaying ? (player.isLive ? "stop.fill" : "pause.fill") : "play.fill")
-                            .font(.system(size: 30, weight: .bold))
+                            .font(.system(size: min(playSize, 104) * 0.4, weight: .bold))
                             .foregroundStyle(Color(.systemBackground))
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .frame(width: 76, height: 76)
+                .frame(width: min(playSize, 104), height: min(playSize, 104))
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(player.isPlaying ? (player.isLive ? "توقف" : "مکث") : "پخش")
+            .accessibilityAddTraits(.startsMediaSession)
             if !player.isLive {
                 skipControl(forward: true)
                 control("forward.end.fill", label: "بخش بعدی", size: .title2, enabled: player.hasNext) { player.next() }
@@ -377,7 +412,7 @@ struct NowPlayingView: View {
             Haptics.tap()
             player.skip(forward ? 15 : -15)
         } label: {
-            SkipGlyph(forward: forward)
+            SkipGlyph(forward: forward, size: min(skipSize, 48))
                 .frame(maxWidth: .infinity, minHeight: 60)
             .contentShape(Rectangle())
         }
@@ -390,7 +425,7 @@ struct NowPlayingView: View {
             action()
         } label: {
             Image(systemName: symbol)
-                .font(size)
+                .font(.system(size: min(skipSize, 48) * 0.78))
                 .flipsForRightToLeftLayoutDirection(true)
                 .frame(maxWidth: .infinity, minHeight: 60)
                 .contentShape(Rectangle())
@@ -413,7 +448,7 @@ struct NowPlayingView: View {
                     option(text: Self.speedLabel(player.rate), caption: "سرعت")
                 }
                 .accessibilityLabel("سرعت پخش")
-                .accessibilityValue(Format.fa(String(format: "%g", player.rate)) + " برابر")
+                .accessibilityValue(Self.speedLabel(player.rate, sign: false) + " برابر")
             }
 
             Menu {
@@ -435,12 +470,12 @@ struct NowPlayingView: View {
             .accessibilityValue(player.sleepAt.map { "تا " + Format.fa($0.formatted(date: .omitted, time: .shortened)) } ?? (player.sleepAtEndOfTrack ? "تا پایان همین بخش" : "خاموش"))
 
             VStack(spacing: 4) {
-                RoutePicker().frame(width: routeSize, height: routeSize).frame(minHeight: 28)
-                Text("خروجی").font(.caption).foregroundStyle(.secondary)
+                RoutePicker().frame(width: min(routeSize, 34), height: min(routeSize, 34)).frame(minHeight: 28)
+                Text("پخش روی").font(.vz(.footnote)).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
             }
             .frame(maxWidth: .infinity, minHeight: 52)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("انتخاب خروجی صدا")
+            .accessibilityLabel("پخش روی بلندگو یا دستگاه دیگر")
 
             if (player.album?.items.count ?? 0) > 1 {
                 Button { showQueue = true } label: {
@@ -455,7 +490,7 @@ struct NowPlayingView: View {
     private var moreMenu: some View {
         Menu {
             if let source = player.source {
-                Button { openSource = true } label: {
+                Button { openSource() } label: {
                     Label(source.kind == .channel ? "رفتن به صفحهٔ شبکه" : "رفتن به صفحهٔ کتاب", systemImage: "arrow.up.forward.square")
                 }
                 let fav = library.isFavorite(source)
@@ -478,33 +513,45 @@ struct NowPlayingView: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
+                .font(.vz(.body, .semibold))
                 .foregroundStyle(.primary)
                 .frame(width: 44, height: 44)
-                .background(.thinMaterial, in: Circle())
+                .modifier(GlassCircle(inToolbar: true))
         }
+        .tint(.primary)
         .accessibilityLabel("گزینه‌های بیشتر")
+    }
+
+    /// The book or station page opens in its own tab, not inside the player sheet.
+    private func openSource() {
+        guard let source = player.source else { return }
+        dismiss()
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            nav.pendingPage = source
+        }
     }
 
     private func option(symbol: String? = nil, text: String? = nil, caption: String) -> some View {
         VStack(spacing: 4) {
             Group {
                 if let symbol {
-                    Image(systemName: symbol).font(.system(size: 22))
+                    Image(systemName: symbol).font(.system(size: min(optionSize, 34)))
                 } else {
-                    Text(text ?? "").font(.system(size: 19, weight: .semibold).monospacedDigit())
+                    Text(text ?? "").font(.system(size: min(optionSize, 34) * 0.86, weight: .semibold).monospacedDigit())
                 }
             }
             .frame(minHeight: 28)
-            Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(caption).font(.vz(.footnote)).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
         }
         .frame(maxWidth: .infinity, minHeight: 52)
         .contentShape(Rectangle())
     }
 
-    static func speedLabel(_ speed: Float) -> String {
+    /// "۱٫۲۵×", with the Persian decimal separator.
+    static func speedLabel(_ speed: Float, sign: Bool = true) -> String {
         let text = speed == speed.rounded() ? String(format: "%.0f", speed) : String(format: "%g", speed)
-        return Format.fa(text) + "×"
+        return Format.fa(text).replacingOccurrences(of: ".", with: "٫") + (sign ? "×" : "")
     }
 }
 
@@ -521,36 +568,49 @@ private struct SleepOption<Option: View>: View {
         } else if player.sleepAtEndOfTrack {
             option("moon.fill", nil, "پایان بخش")
         } else {
-            option("moon", nil, "خواب")
+            option("moon", nil, "زمان‌سنج")
         }
     }
 }
 
 
 /// Live radio: how far into the programme we are, until when, and what comes next.
+/// When a programme ends the schedule is read again, so the line never sits full and stale.
 private struct LiveNowNext: View {
     @EnvironmentObject private var player: Player
     @State private var now: ScheduleRecord?
     @State private var next: ScheduleRecord?
+    @State private var reloads = 0
 
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                LiveBadge()
+                LiveBadge(filled: true)
                 if let now, let next, let from = Double(now.start), let to = Double(next.start), to > from {
                     TimelineView(.periodic(from: .now, by: 30)) { context in
                         let done = (context.date.timeIntervalSince1970 * 1000 - from) / (to - from)
-                        ProgressLine(value: done).frame(height: 4)
+                        if (0...1).contains(done) {
+                            ProgressLine(value: done, fill: .primary).frame(height: 4)
+                                .accessibilityHidden(false)
+                                .accessibilityElement()
+                                .accessibilityLabel("پیشرفت برنامه")
+                                .accessibilityValue(Format.fa(Int(done * 100)) + "٪")
+                        } else {
+                            Spacer()
+                                .task { if done > 1 { reloads += 1 } }
+                        }
                     }
                     Text("تا " + Format.time(epochMs: next.start))
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .font(.vz(.subheadline).monospacedDigit())
+                        .foregroundStyle(.primary.opacity(0.7))
+                } else {
+                    Spacer()
                 }
             }
             if let next {
-                (Text("بعدی: ").foregroundStyle(.secondary) + Text(Format.dropLiveTag(next.programname)).fontWeight(.semibold)
-                 + Text("، " + Format.time(epochMs: next.start)).foregroundStyle(.secondary))
-                    .font(.subheadline)
+                (Text("بعدی: ").foregroundStyle(.primary.opacity(0.7)) + Text(Format.dropLiveTag(next.programname)).font(.vz(.subheadline, .semibold))
+                 + Text("، " + Format.time(epochMs: next.start)).foregroundStyle(.primary.opacity(0.7)))
+                    .font(.vz(.subheadline))
                     .lineLimit(1)
                     .padding(.horizontal, 14).padding(.vertical, 7)
                     .background(.thinMaterial, in: Capsule())
@@ -558,7 +618,7 @@ private struct LiveNowNext: View {
         }
         .frame(maxWidth: .infinity)
         .frame(minHeight: 64, alignment: .top)
-        .task(id: player.source?.ref) { await load() }
+        .task(id: "\(player.source?.ref ?? "")|\(reloads)") { await load() }
     }
 
     private func load() async {
@@ -568,9 +628,15 @@ private struct LiveNowNext: View {
               let tab = channel.tabs.first(where: { $0.type == "2" && !$0.feedAddress.isEmpty }),
               let schedule = try? await API.get(Schedule.self, tab.feedAddress) else { return }
         let records = schedule.EPGRecords
-        if let i = records.firstIndex(where: { $0.status == "live" }) {
+        let ms = Date().timeIntervalSince1970 * 1000
+        // The programme on air by the clock, falling back to the server's "live" mark.
+        let i = records.lastIndex(where: { (Double($0.start) ?? .infinity) <= ms })
+            ?? records.firstIndex(where: { $0.status == "live" })
+        if let i {
             now = records[i]
             next = records.indices.contains(i + 1) ? records[i + 1] : nil
+        } else {
+            now = nil; next = nil
         }
     }
 }
@@ -579,10 +645,10 @@ private struct LiveNowNext: View {
 private struct VolumeSlider: View {
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "speaker.fill").font(.caption).foregroundStyle(.secondary)
+            Image(systemName: "speaker.fill").font(.vz(.caption)).foregroundStyle(.secondary)
                 .flipsForRightToLeftLayoutDirection(true)
             SystemVolume()
-            Image(systemName: "speaker.wave.3.fill").font(.caption).foregroundStyle(.secondary)
+            Image(systemName: "speaker.wave.3.fill").font(.vz(.caption)).foregroundStyle(.secondary)
                 .flipsForRightToLeftLayoutDirection(true)
         }
         .accessibilityElement(children: .contain)
@@ -643,15 +709,15 @@ private struct QueueView: View {
                             HStack(spacing: 12) {
                                 Image(systemName: current ? "waveform" : "play.fill")
                                     .waving(current && player.isPlaying)
-                                    .font(.footnote)
+                                    .font(.vz(.footnote))
                                     .foregroundStyle(current ? Color.accentColor : Color.secondary)
                                     .frame(width: 24)
                                 Text(track.name.isEmpty ? Format.fa(index + 1) : track.name)
-                                    .fontWeight(current ? .semibold : .regular)
+                                    .font(.vz(.body, current ? .semibold : .regular))
                                     .foregroundStyle(current ? Color.accentColor : Color.primary)
                                 Spacer(minLength: 0)
                                 Text(Format.duration(ms: track.duration))
-                                    .font(.caption.monospacedDigit())
+                                    .font(.vz(.caption).monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
                             .contentShape(Rectangle())
@@ -668,5 +734,39 @@ private struct QueueView: View {
             }
         }
         .environment(\.layoutDirection, .rightToLeft)
+    }
+}
+
+/// A round control background: system glass on iOS 26 (which draws it already), material before.
+struct GlassCircle: ViewModifier {
+    /// Toolbar items already sit on the system's glass; draw nothing more there.
+    var inToolbar = false
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            if inToolbar { content } else { content.glassEffect(.regular.interactive(), in: Circle()) }
+        } else {
+            content.background(.thinMaterial, in: Circle())
+        }
+    }
+}
+
+/// The girih lattice behind the player: faint, tinted by the artwork, drifting slowly while sound plays.
+private struct DriftingGirih: View {
+    let color: Color
+    let moving: Bool
+    private let cell: CGFloat = 36
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 20, paused: !moving)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            let shift = CGFloat(t.truncatingRemainder(dividingBy: 40) / 40) * cell
+            GirihPattern(cell: cell, color: color)
+                .opacity(0.22)
+                .offset(x: shift - cell, y: shift / 2 - cell)
+                .padding(-cell)
+        }
+        .opacity(0.6)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

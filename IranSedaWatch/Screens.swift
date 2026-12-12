@@ -67,9 +67,8 @@ struct PlaySavedButton: View {
             VStack(alignment: .leading, spacing: 4) {
                 ItemRow(image: item.image, title: item.title, subtitle: item.subtitle,
                         symbol: item.kind == .channel ? "dot.radiowaves.left.and.right" : "headphones")
-                if let done = Player.progress(for: item), done < 0.99 {
-                    ProgressView(value: done)
-                        .tint(.accentColor)
+                if let done = Player.progress(for: item), done > 0, done < 0.99 {
+                    ProgressLine(value: done).frame(height: 3)
                 }
             }
         }
@@ -208,17 +207,18 @@ struct ChannelScreen: View {
                                 .foregroundStyle(.red)
                             Text(Format.dropLiveTag(info.name)).font(.headline).lineLimit(3)
                             if !info.desc2.isEmpty {
-                                Text(info.desc2).font(.caption2).foregroundStyle(.secondary).lineLimit(3)
+                                Text(info.desc2).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                             }
                         }
                     }
+                    .padding(.vertical, 4)
                     .frame(minHeight: 44)
                     AsyncButton {
                         try await nav.play { try await Playback.playLive(channel) }
                     } label: {
                         Label("پخش زنده", systemImage: "play.fill").font(.headline)
                     }
-                    .listItemTint(Color.accentColor)
+                    .listItemTint(Theme.accentFill)
                 }
             }
             Section {
@@ -237,7 +237,7 @@ struct ChannelScreen: View {
                 FavoriteRow(item: StationsScreen.saved(channel))
             }
         }
-        .navigationTitle(channel.title)
+        .watchTitle(channel.title)
     }
 
     private func symbol(for type: String) -> String {
@@ -278,7 +278,7 @@ struct ScheduleScreen: View {
                 }
             }
         }
-        .navigationTitle(title)
+        .watchTitle(title)
     }
 }
 
@@ -303,7 +303,7 @@ struct ProgramsScreen: View {
                 }
             }
         }
-        .navigationTitle(title)
+        .watchTitle(title)
     }
 }
 
@@ -329,7 +329,7 @@ struct ArchiveScreen: View {
                 }
             }
         }
-        .navigationTitle(title)
+        .watchTitle(title)
     }
 }
 
@@ -345,22 +345,22 @@ private struct ArchivePartScreen: View {
                     AsyncButton {
                         try await nav.play { try await Playback.play(link: part.PlayUrlByTime) }
                     } label: {
-                        Label("پخش از ساعت \(part.timeStr)", systemImage: "play.fill")
+                        Label("پخش از ساعت " + Format.fa(part.timeStr), systemImage: "play.fill")
                     }
-                    .listItemTint(Color.accentColor)
+                    .listItemTint(Theme.accentFill)
                 }
                 ForEach(Array(part.programs.enumerated()), id: \.offset) { _, program in
                     AsyncButton {
                         try await nav.play { try await Playback.play(link: program.PlayUrl) }
                     } label: {
                         ItemRow(image: program.progCoverUrl, title: program.progName,
-                                subtitle: program.progStart, symbol: "mic.fill")
+                                subtitle: Format.fa(program.progStart), symbol: "mic.fill")
                     }
                     .disabled(program.PlayUrl.isEmpty)
                 }
             }
         }
-        .navigationTitle(title)
+        .watchTitle(title)
     }
 }
 
@@ -375,7 +375,7 @@ struct HubsScreen: View {
                 }
             }
         }
-        .navigationTitle("کتاب و پادکست")
+        .navigationTitle("کتاب‌ها")
     }
 }
 
@@ -447,7 +447,7 @@ struct HubScreen: View {
                     }
                 }
             }
-            .navigationTitle(hub.title)
+            .watchTitle(hub.title)
         }
     }
 }
@@ -472,7 +472,7 @@ struct FeedScreen: View {
         Loader(load: { try await API.get(FeedPage.self, url) }) { page in
             FeedList(url: url, first: page)
         }
-        .navigationTitle(title)
+        .watchTitle(title)
     }
 }
 
@@ -594,7 +594,7 @@ struct DetailScreen: View {
                         Label(resumeAt != nil && !finished ? "ادامه" : "پخش", systemImage: "play.fill")
                             .font(.headline)
                     }
-                    .listItemTint(Color.accentColor)
+                    .listItemTint(Theme.accentFill)
                     .disabled(detail.items.isEmpty)
 
                     ForEach(detail.creditPairs, id: \.self) { credit in
@@ -635,7 +635,7 @@ struct DetailScreen: View {
                     }
                 }
             }
-            .navigationTitle(detail.displayTitle)
+            .navigationTitle("")
         }
     }
 }
@@ -747,7 +747,7 @@ struct SeriesScreen: View {
                     FavoriteRow(item: SavedItem(kind: .home, url: url, title: name, subtitle: info.radioName, image: info.imageurl))
                 }
             }
-            .navigationTitle(name)
+            .watchTitle(name)
         }
     }
 }
@@ -770,11 +770,11 @@ private struct OnAirScreen: View {
                 } label: {
                     Label("پخش زنده", systemImage: "play.fill")
                 }
-                .listItemTint(Color.accentColor)
+                .listItemTint(Theme.accentFill)
                 .disabled(info.PlayURL.isEmpty)
             }
         }
-        .navigationTitle(title)
+        .watchTitle(title)
     }
 }
 
@@ -805,7 +805,7 @@ struct EpisodesScreen: View {
                 }
             }
         }
-        .navigationTitle(title)
+        .watchTitle(title)
     }
 }
 
@@ -975,6 +975,7 @@ struct WatchSettings: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var downloads: DownloadStore
     @AppStorage("watch.speaker") private var speaker = false
+    @State private var confirmDelete = false
 
     var body: some View {
         List {
@@ -987,23 +988,35 @@ struct WatchSettings: View {
             Section("سرعت پخش") {
                 Picker("سرعت", selection: Binding(get: { player.rate }, set: { player.setRate($0) })) {
                     ForEach(Player.speeds, id: \.self) { speed in
-                        Text(Format.fa(speed == 1 ? "1" : String(format: "%g", speed)) + "×").tag(speed)
+                        Text(Format.fa(speed == 1 ? "1" : String(format: "%g", speed)).replacingOccurrences(of: ".", with: "٫") + "×").tag(speed)
                     }
                 }
             }
             Section {
                 LabeledContent("فضای دانلودها", value: Format.bytes(downloads.totalBytes))
                 if !downloads.items.isEmpty {
-                    Button("حذف همه دانلودها", role: .destructive) { downloads.deleteAll() }
+                    Button("حذف همهٔ دانلودها", role: .destructive) { confirmDelete = true }
                 }
             }
             Section {
-                Text("برنامه‌ای غیررسمی برای شنیدن ایران‌صدا. همه چیز فقط روی همین ساعت نگه داشته می‌شود.")
+                Text("برنامه‌ای غیررسمی برای شنیدن ایران‌صدا. علاقه‌مندی‌ها، تاریخچه و جای ادامهٔ پخش از راه iCloud با آیفون همگام می‌شوند؛ دانلودها فقط روی همین ساعت‌اند.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .listRowBackground(Color.clear)
             }
         }
         .navigationTitle("تنظیمات")
+        .confirmationDialog("همهٔ دانلودهای این ساعت حذف شوند؟", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("حذف همه", role: .destructive) { downloads.deleteAll() }
+            Button("انصراف", role: .cancel) {}
+        }
+    }
+}
+
+extension View {
+    /// Titles from the service can be long; on the watch a long one runs into the clock.
+    /// Short ones show; long ones are left out (the page shows its name in its first row).
+    func watchTitle(_ title: String) -> some View {
+        navigationTitle(title.count <= 11 ? title : "")
     }
 }

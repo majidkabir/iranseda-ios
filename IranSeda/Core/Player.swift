@@ -31,9 +31,7 @@ final class Player: ObservableObject {
     private var itemObservation: NSKeyValueObservation?
     private var observers: [NSObjectProtocol] = []
     private var sleepTask: Task<Void, Never>?
-    #if os(iOS)
     private var artwork: MPMediaItemArtwork?
-    #endif
     private var lastSaved: Double = 0
     #if os(watchOS)
     /// The watch needs its audio route picked (headphones or speaker) before anything can play.
@@ -65,7 +63,8 @@ final class Player: ObservableObject {
         #if os(watchOS)
         configureWatchSession()
         #else
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        // Long-form spoken audio, as Podcasts and Books: AirPlay and route sharing follow the user.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
         #endif
         timeObserver = av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 2), queue: .main) { [weak self] time in
             Task { @MainActor in self?.tick(time.seconds) }
@@ -122,9 +121,7 @@ final class Player: ObservableObject {
         position = 0
         album = detail
         self.source = source
-        #if os(iOS)
         artwork = nil
-        #endif
         loadArtwork(detail.cover)
         if let source { Library.shared.addRecent(source) }
         start(index: first)
@@ -414,6 +411,16 @@ final class Player: ObservableObject {
             Task { @MainActor in self?.seek(to: target) }
             return .success
         }
+        // Speed from the lock screen, CarPlay and the watch.
+        center.changePlaybackRateCommand.supportedPlaybackRates = Player.speeds.map { NSNumber(value: $0) }
+        center.changePlaybackRateCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackRateCommandEvent else { return .commandFailed }
+            let rate = event.playbackRate
+            Task { @MainActor in
+                if let nearest = Player.speeds.min(by: { abs($0 - rate) < abs($1 - rate) }) { self?.setRate(nearest) }
+            }
+            return .success
+        }
     }
 
     private func updateNowPlaying() {
@@ -425,17 +432,25 @@ final class Player: ObservableObject {
         center.changePlaybackPositionCommand.isEnabled = !isLive
         center.nextTrackCommand.isEnabled = hasNext
         center.previousTrackCommand.isEnabled = hasPrevious
+        center.changePlaybackRateCommand.isEnabled = !isLive
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
             MPMediaItemPropertyAlbumTitle: subtitle,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(isLive ? 1 : rate) : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
             MPNowPlayingInfoPropertyIsLiveStream: isLive,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
+        // The narrator (or the station) shows as the artist line.
+        let artist = isLive ? (source?.title ?? album?.chTitle ?? "") : (source.flatMap { CreditStore.cachedVoiceLine($0.url) } ?? album?.chTitle ?? "")
+        if !artist.isEmpty { info[MPMediaItemPropertyArtist] = artist }
+        if let count = album?.items.count, count > 1 {
+            info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = index
+            info[MPNowPlayingInfoPropertyPlaybackQueueCount] = count
+        }
         if !isLive, duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
-        #if os(iOS)
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
-        #endif
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
@@ -477,15 +492,14 @@ final class Player: ObservableObject {
     }
     #endif
 
+    /// The cover for the lock screen, Control Center, CarPlay and the watch's own Now Playing.
     private func loadArtwork(_ link: String) {
-        #if os(iOS)
         guard !Demo.isOn, let url = API.resolve(link) else { return }
         Task { [weak self] in
             guard let image = await ImageStore.shared.image(for: url) else { return }
             self?.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             self?.updateNowPlaying()
         }
-        #endif
     }
 }
 

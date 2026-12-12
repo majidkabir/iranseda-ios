@@ -12,6 +12,7 @@ struct LibraryView: View {
     @EnvironmentObject private var downloads: DownloadStore
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var nav: AppNav
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var part: Part
     @State private var showSettings = Demo.screen == "settings"
     @State private var editMode: EditMode = .inactive
@@ -64,8 +65,18 @@ struct LibraryView: View {
                     .accessibilityLabel("تنظیمات")
             }
         }
-        .toolbarTitleDisplayMode(.inlineLarge)
-        .navigationDestination(isPresented: $showSettings) { SettingsView() }
+        .adaptiveLargeTitle()
+        // iPhone pushes Settings; iPad shows it as a form sheet, as system apps do.
+        .navigationDestination(isPresented: Binding(get: { showSettings && sizeClass != .regular }, set: { showSettings = $0 })) { SettingsView() }
+        .sheet(isPresented: Binding(get: { showSettings && sizeClass == .regular }, set: { showSettings = $0 })) {
+            NavigationStack {
+                SettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("تمام") { showSettings = false } }
+                    }
+            }
+            .environment(\.layoutDirection, .rightToLeft)
+        }
         .confirmationDialog("تاریخچهٔ شنیدن پاک شود؟", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("پاک کردن", role: .destructive) { library.clearRecents() }
             Button("انصراف", role: .cancel) {}
@@ -124,34 +135,25 @@ struct LibraryView: View {
                 if !active.isEmpty {
                     Section("در حال دانلود") {
                         ForEach(active) { item in
-                            let percent = Int((downloads.progress[item.id] ?? 0) * 100)
+                            let fraction = downloads.progress[item.id] ?? 0
                             HStack(spacing: 12) {
                                 HStack(spacing: 12) {
                                     Artwork(link: item.image, title: "", symbol: "headphones")
-                                        .frame(width: 44, height: 44)
-                                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(item.title).font(.body.weight(.medium)).lineLimit(1)
-                                        HStack(spacing: 8) {
-                                            ProgressView(value: downloads.progress[item.id] ?? 0).tint(.accentColor)
-                                            Text(Format.fa(percent) + "٪").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                        }
+                                        .frame(width: 48, height: 48)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.title).font(.vz(.body, .medium)).lineLimit(1)
+                                        Text(Format.fa(Int(fraction * 100)) + "٪").font(.vz(.caption).monospacedDigit()).foregroundStyle(.secondary)
                                     }
+                                    Spacer(minLength: 0)
                                 }
                                 .accessibilityElement(children: .combine)
-                                .accessibilityValue(Format.fa(percent) + " درصد")
+                                .accessibilityValue("در حال دانلود، " + Format.fa(Int(fraction * 100)) + " درصد")
                                 .accessibilityAction(named: "لغو دانلود") { downloads.cancel(key: item.id) }
-                                Button { downloads.cancel(key: item.id) } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.footnote.weight(.bold))
-                                        .foregroundStyle(.primary)
-                                        .frame(width: 30, height: 30)
-                                        .background(Color.secondary.opacity(0.2), in: Circle())
-                                        .frame(width: 44, height: 44)
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel("لغو دانلود " + item.title)
+                                // The same ring and stop square as on the book page.
+                                DownloadRing(fraction: fraction, title: item.title) { downloads.cancel(key: item.id) }
                             }
+                            .frame(minHeight: 52)
                         }
                     }
                 }
@@ -204,19 +206,24 @@ private struct DownloadRow: View {
 
     var body: some View {
         let current = player.album?.itemid == "download-" + item.album && player.track?.FileID == item.id
+        let meta = [Format.duration(ms: item.durationMs), item.bytes.map(Format.bytes) ?? ""].filter { !$0.isEmpty }.joined(separator: "، ")
         HStack(spacing: 12) {
-            PlayGlyph(playing: player.isPlaying, active: current)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.body.weight(current ? .semibold : .regular)).lineLimit(1)
+            Artwork(link: item.image, title: "", symbol: "headphones")
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title).font(.vz(.body, current ? .semibold : .regular)).lineLimit(1)
                     .foregroundStyle(current ? Color.accentColor : Color.primary)
-                Text([Format.duration(ms: item.durationMs), item.bytes.map(Format.bytes) ?? ""]
-                    .filter { !$0.isEmpty }.joined(separator: "، "))
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                Text(meta).font(.vz(.caption).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
+            PlayGlyph(playing: player.isPlaying, active: current)
         }
-        .frame(minHeight: 48)
+        .frame(minHeight: 52)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(current ? (player.isPlaying ? "در حال پخش" : "متوقف") : meta)
+        .accessibilityAddTraits(.startsMediaSession)
     }
 }
 
@@ -239,9 +246,9 @@ private struct SavedRow: View {
                     .frame(width: 48, height: 48)
                     .clipShape(item.kind == .channel ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10)))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title).font(.body.weight(.medium)).lineLimit(1)
+                    Text(item.title).font(.vz(.body, .medium)).lineLimit(1)
                     if !kindLabel.isEmpty {
-                        Text(kindLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(kindLabel).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
             }
@@ -281,31 +288,45 @@ private struct HistoryRow: View {
                 .buttonStyle(.plain)
             }
         }
-        .accessibilityHint(item.kind == .home ? "" : "برای ادامه پخش بزنید")
+        .accessibilityValue(a11yValue(done: done, meta: meta))
+        .accessibilityHint(item.kind == .home ? "" : (player.isOn(item) && player.isPlaying ? "برای مکث بزنید" : "برای ادامهٔ پخش بزنید"))
+        .accessibilityAddTraits(item.kind == .home ? [] : .startsMediaSession)
     }
 
+    private func a11yValue(done: Double?, meta: String) -> String {
+        if player.isOn(item) { return player.isPlaying ? "در حال پخش" : "متوقف" }
+        let heard: String
+        if let done, done >= 0.99 { heard = "شنیده‌شده" }
+        else if let done, done > 0 { heard = Format.fa(Int(done * 100)) + "٪ شنیده‌شده" }
+        else { heard = "" }
+        return [meta, heard].filter { !$0.isEmpty }.joined(separator: "، ")
+    }
+
+    /// The row every Library list shares: picture first, title and details, then the play state.
     private func content(done: Double?, meta: String) -> some View {
         HStack(spacing: 12) {
-            if item.kind != .home {
-                PlayGlyph(playing: player.isPlaying, active: player.isOn(item))
-            }
             Artwork(link: item.image, title: "", symbol: SavedRow.symbol(item.kind), fit: item.kind == .channel)
                 .frame(width: 48, height: 48)
                 .clipShape(item.kind == .channel ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10)))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title).font(.body.weight(.medium)).lineLimit(1)
-                HStack(spacing: 6) {
-                    if let done, done < 0.99 {
-                        ProgressLine(value: done).frame(width: 40, height: 4)
-                    } else if let done, done >= 0.99 {
-                        Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title).font(.vz(.body, .medium)).lineLimit(1)
+                HStack(spacing: 4) {
+                    if let done, done >= 0.99 {
+                        Image(systemName: "checkmark.circle.fill").font(.vz(.caption)).foregroundStyle(Color.accentColor)
+                            .accessibilityHidden(true)
                     }
-                    Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(meta).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if let done, done > 0, done < 0.99 {
+                    RowProgress(value: done)
                 }
             }
             Spacer(minLength: 0)
+            if item.kind != .home {
+                PlayGlyph(playing: player.isPlaying, active: player.isOn(item))
+            }
         }
-        .frame(minHeight: 48)
+        .frame(minHeight: 52)
         .contentShape(Rectangle())
     }
 }
@@ -331,7 +352,7 @@ struct SettingsView: View {
             Section {
                 Toggle("دانلود فقط با Wi‑Fi", isOn: $wifiOnly)
             } footer: {
-                Text("روشن: دانلودها با اینترنت همراه انجام نمی‌شوند.")
+                Text("وقتی روشن است، با اینترنت همراه چیزی دانلود نمی‌شود.")
             }
 
             Section {
@@ -355,25 +376,26 @@ struct SettingsView: View {
                     .disabled(downloads.items.isEmpty)
                 Button("پاک کردن تاریخچهٔ شنیدن", role: .destructive) { confirmHistory = true }
                     .disabled(library.recents.isEmpty)
-                Button("پاک کردن جای توقف همهٔ فایل‌ها", role: .destructive) { confirmPositions = true }
+                Button("پاک کردن جای ادامهٔ پخش", role: .destructive) { confirmPositions = true }
             } footer: {
-                Text("علاقه‌مندی‌ها، تاریخچه و جای توقف از راه iCloud میان آیفون، آی‌پد و ساعت شما همگام می‌شوند. دانلودها فقط روی همین دستگاه‌اند.")
+                Text("علاقه‌مندی‌ها، تاریخچه و جای ادامهٔ پخش از راه iCloud میان آیفون، آی‌پد و اپل واچ شما همگام می‌شوند. دانلودها فقط روی همین دستگاه‌اند.")
             }
 
-            Section("درباره") {
+            Section {
                 // Version numbers stay in Latin digits, left to right: Persian zero is a dot and would read wrong.
                 LabeledContent("نسخه", value: "\u{2066}" + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-") + "\u{2069}")
                 Link(destination: URL(string: "https://github.com/majidkabir/iranseda-ios")!) {
                     Label("کد برنامه در گیت‌هاب", systemImage: "chevron.left.forwardslash.chevron.right")
                 }
+            } header: {
+                Text("درباره")
+            } footer: {
                 Text("این برنامه (Seda+) غیررسمی و متن‌باز است. صدا و تصویرها از سرویس عمومی ایران‌صدا می‌آیند و از آنِ صاحبانشان‌اند.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
         }
         .readableWidth()
         .navigationTitle("تنظیمات")
-        .toolbarTitleDisplayMode(.inlineLarge)
+        .adaptiveLargeTitle()
         .task { imageBytes = await ImageStore.shared.diskBytes() }
         .confirmationDialog("همهٔ فایل‌های دانلودشده حذف شوند؟", isPresented: $confirmDownloads, titleVisibility: .visible) {
             Button("حذف همه", role: .destructive) { downloads.deleteAll() }
@@ -383,7 +405,7 @@ struct SettingsView: View {
             Button("پاک کردن", role: .destructive) { library.clearRecents() }
             Button("انصراف", role: .cancel) {}
         }
-        .confirmationDialog("جای توقف همهٔ فایل‌ها پاک شود؟ کتاب‌ها از اول پخش می‌شوند.", isPresented: $confirmPositions, titleVisibility: .visible) {
+        .confirmationDialog("جای ادامهٔ پخش پاک شود؟ کتاب‌ها و برنامه‌ها از اول پخش می‌شوند.", isPresented: $confirmPositions, titleVisibility: .visible) {
             Button("پاک کردن", role: .destructive) {
                 Player.clearResumePositions()
                 Haptics.success()

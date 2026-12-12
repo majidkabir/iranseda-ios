@@ -106,7 +106,7 @@ struct WatchHome: View {
         List {
             if player.album != nil {
                 Button { nav.showPlayer = true } label: { NowPlayingRow() }
-                    .listItemTint(Color.accentColor)
+                    .listItemTint(Theme.accentFill)
             }
             if let last = library.recents.first, player.album == nil, last.kind != .home {
                 Section("ادامهٔ شنیدن") {
@@ -118,7 +118,7 @@ struct WatchHome: View {
                     MenuLabel(title: "رادیو", symbol: "dot.radiowaves.left.and.right", color: .red)
                 }
                 NavigationLink { HubsScreen() } label: {
-                    MenuLabel(title: "کتاب و پادکست", symbol: "books.vertical.fill", color: .purple)
+                    MenuLabel(title: "کتاب‌ها و پادکست‌ها", symbol: "books.vertical.fill", color: .purple)
                 }
                 NavigationLink { SearchScreen() } label: {
                     MenuLabel(title: "جست‌وجو", symbol: "magnifyingglass", color: .blue)
@@ -139,7 +139,8 @@ struct WatchHome: View {
                 }
             }
         }
-        .navigationTitle("Seda+")
+        .navigationTitle("خانه")
+        .accessibilityAction(.magicTap) { if player.album != nil { player.toggle() } }
     }
 }
 
@@ -172,12 +173,12 @@ struct NowPlayingRow: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 1) {
                 Text(Format.dropLiveTag(player.title)).font(.footnote.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.85)
-                Text(player.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Text(player.subtitle).font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
             }
             Spacer(minLength: 0)
             Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
                 .waving(player.isPlaying)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(.white)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("در حال پخش: \(player.title)")

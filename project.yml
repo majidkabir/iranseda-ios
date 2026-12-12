@@ -20,6 +20,7 @@ targets:
     sources:
       - IranSeda
       - Shared
+      - SharedIntents
     dependencies:
       - target: IranSedaWidget
       - target: IranSedaWatch
@@ -34,7 +35,7 @@ targets:
       properties:
         CFBundleDisplayName: Seda+
         CFBundleLocalizations: [fa]
-        UIAppFonts: [Vazirmatn-Bold.ttf, Vazirmatn-ExtraBold.ttf, Vazirmatn-Black.ttf]
+        UIAppFonts: [Vazirmatn-Regular.ttf, Vazirmatn-Medium.ttf, Vazirmatn-SemiBold.ttf, Vazirmatn-Bold.ttf, Vazirmatn-ExtraBold.ttf, Vazirmatn-Black.ttf]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
@@ -74,6 +75,7 @@ targets:
     sources:
       - IranSedaWidget
       - Shared
+      - SharedIntents
     entitlements:
       path: IranSedaWidget/IranSedaWidget.entitlements
       properties:

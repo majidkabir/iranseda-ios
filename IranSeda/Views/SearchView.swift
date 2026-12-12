@@ -6,6 +6,8 @@ struct SearchView: View {
     @AppStorage("search.recent") private var recentText = ""
     @State private var hubs: [Hub] = []
     @State private var pageFor: String?
+    @State private var submitted = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
     private let preview = 5
 
     private var recent: [String] { recentText.split(separator: "\n").map(String.init) }
@@ -38,7 +40,7 @@ struct SearchView: View {
                                             }
                                             .buttonStyle(.plain)
                                             Button { recentText = recent.filter { $0 != text }.joined(separator: "\n") } label: {
-                                                Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(.secondary)
+                                                Image(systemName: "xmark").font(.vz(.caption, .bold)).foregroundStyle(.secondary)
                                                     .frame(width: 44, height: 44)
                                             }
                                             .buttonStyle(.plain)
@@ -78,6 +80,7 @@ struct SearchView: View {
                         Section("شبکه‌های رادیویی") {
                             ForEach(stations) { channel in
                                 StationRow(channel: channel) { pageFor = channel.id }
+                                    .simultaneousGesture(TapGesture().onEnded { remember(trimmed) })
                             }
                         }
                     }
@@ -91,6 +94,7 @@ struct SearchView: View {
                                         urlType: box.URLType, link: box.URL)
                                 }
                                 .favoriteSwipe(box)
+                                .simultaneousGesture(TapGesture().onEnded { remember(trimmed) })
                             }
                             if hub.boxes.count > preview || hub.hasMore {
                                 NavigationLink {
@@ -117,9 +121,9 @@ struct SearchView: View {
                 .readableWidth()
             }
         }
-        .searchable(text: $query, prompt: "کتاب، راوی، برنامه، شبکه…")
+        .modifier(SearchField(text: $query, regular: sizeClass == .regular))
         .autocorrectionDisabled()
-        .onSubmit(of: .search) { model.search(query) }
+        .onSubmit(of: .search) { submitted = true; model.search(query) }
         .navigationTitle("جست‌وجو")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.prepare() }
@@ -136,10 +140,17 @@ struct SearchView: View {
             try? await Task.sleep(nanoseconds: 700_000_000)
             if !Task.isCancelled { model.search(query) }
         }
-        .onChange(of: model.searched) { _, done in remember(done) }
+        .onChange(of: model.isSearching) { _, searching in
+            guard !searching, model.searched == trimmed, trimmed.count >= 2 else { return }
+            let count = stations.count + found.reduce(0) { $0 + $1.boxes.count }
+            // VoiceOver hears when results arrive.
+            AccessibilityNotification.Announcement(count == 0 ? "نتیجه‌ای پیدا نشد" : Format.fa(count) + " نتیجه").post()
+            if submitted && count > 0 { remember(trimmed) }
+            submitted = false
+        }
     }
 
-    /// Keeps the last searches that found something, newest first.
+    /// Keeps searches you sent or used, and only those that found something; newest first.
     private func remember(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespaces)
         guard t.count >= 2, !Demo.isOn else { return }
@@ -161,16 +172,29 @@ struct SearchView: View {
     private func row(image: String, title: String, subtitle: String, symbol: String,
                      urlType: String = "", link: String = "", fit: Bool = false) -> some View {
         HStack(spacing: 12) {
-            Artwork(link: image, title: title, symbol: symbol, fit: fit)
+            Artwork(link: image, title: "", symbol: symbol, fit: fit)
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.medium)).lineLimit(2)
+                Text(title).font(.vz(.body, .medium)).lineLimit(2)
                 if !subtitle.isEmpty {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 VoiceLine(urlType: urlType, link: link)
             }
+        }
+    }
+}
+
+/// iPad keeps the query on screen (the toolbar search collapses it to a magnifier there).
+private struct SearchField: ViewModifier {
+    @Binding var text: String
+    let regular: Bool
+    func body(content: Content) -> some View {
+        if regular {
+            content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "کتاب، راوی، برنامه، شبکه…")
+        } else {
+            content.searchable(text: $text, prompt: "کتاب، راوی، برنامه، شبکه…")
         }
     }
 }

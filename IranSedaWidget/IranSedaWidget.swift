@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -63,7 +64,7 @@ struct SedaWidgetView: View {
                 .font(.title3.weight(.semibold))
         }
         .widgetURL(lockEntry?.url)
-        .accessibilityLabel(lockEntry.map { ($0.isStation ? "پخش زنده " : "ادامه ") + $0.title } ?? "Seda+")
+        .accessibilityLabel(lockEntry.map { ($0.isStation ? "پخش زنده " : "ادامهٔ ") + "«" + $0.title + "»" } ?? "Seda+")
     }
 
     private var rectangular: some View {
@@ -136,11 +137,27 @@ struct SedaWidgetView: View {
 
     private func resume(_ entry: WidgetSnapshot.Entry) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: entry.isStation ? "dot.radiowaves.left.and.right" : "headphones")
-                .font(.headline)
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
-                .background(accent, in: RoundedRectangle(cornerRadius: 10))
+            HStack(alignment: .top) {
+                Image(systemName: entry.isStation ? "dot.radiowaves.left.and.right" : "headphones")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(accent, in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
+                if !entry.isStation {
+                    // Plays right from the widget, without opening the app.
+                    Button(intent: ResumeControlIntent()) {
+                        Image(systemName: "play.fill")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(accent, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("ادامهٔ پخش " + entry.title)
+                }
+            }
             Spacer(minLength: 0)
             Text(entry.isStation ? "پخش زنده" : "ادامهٔ شنیدن")
                 .font(.caption2.weight(.semibold))
@@ -151,11 +168,48 @@ struct SedaWidgetView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 
 @main
+struct SedaWidgets: WidgetBundle {
+    var body: some Widget {
+        SedaWidget()
+        if #available(iOS 18, *) {
+            ResumeControl()
+            PlayPauseControl()
+        }
+    }
+}
+
+/// Control Center / Lock Screen / Action button: "continue listening".
+@available(iOS 18, *)
+struct ResumeControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "com.majidkabir.iranseda.resume") {
+            ControlWidgetButton(action: ResumeControlIntent()) {
+                Label("ادامهٔ شنیدن", systemImage: "play.circle")
+            }
+        }
+        .displayName("ادامهٔ شنیدن")
+        .description("آخرین کتاب یا شبکه را از همان‌جا ادامه می‌دهد.")
+    }
+}
+
+/// Play / pause from Control Center.
+@available(iOS 18, *)
+struct PlayPauseControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "com.majidkabir.iranseda.playpause") {
+            ControlWidgetButton(action: TogglePlaybackIntent()) {
+                Label("پخش یا مکث", systemImage: "playpause.fill")
+            }
+        }
+        .displayName("پخش یا مکث Seda+")
+    }
+}
+
 struct SedaWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetSnapshot.kind, provider: SedaProvider()) { entry in

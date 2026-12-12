@@ -7,7 +7,14 @@ struct Credits: Codable {
     var voiceLabel = ""
 
     /// "راوی: رضا جهانی، نازنین مهیمنی", or empty when there is no voice credit.
-    var voiceLine: String { voice.isEmpty ? "" : voiceLabel + ": " + voice }
+    /// "راوی: رضا جهانی", or for several voices "راویان: رضا جهانی و ۲ نفر دیگر" (fits one line).
+    var voiceLine: String {
+        if voice.isEmpty { return "" }
+        let names = voice.components(separatedBy: "،").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard names.count > 1 else { return voiceLabel + ": " + voice }
+        let label = voiceLabel == "راوی" ? "راویان" : voiceLabel
+        return label + ": " + names[0] + " و " + Format.fa(names.count - 1) + " نفر دیگر"
+    }
 }
 
 struct CreditPair: Hashable {

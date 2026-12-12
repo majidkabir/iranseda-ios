@@ -25,17 +25,12 @@ private struct PlayerControls: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Artwork(link: player.album?.cover ?? "", title: player.subtitle,
-                        symbol: player.isLive ? "dot.radiowaves.left.and.right" : "headphones")
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(Format.dropLiveTag(player.title)).font(.footnote.weight(.semibold)).lineLimit(2)
-                    Text(player.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
+            // The title gets the full width; the cover is already the system Now Playing page.
+            VStack(alignment: .leading, spacing: 1) {
+                Text(Format.dropLiveTag(player.title)).font(.footnote.weight(.semibold)).lineLimit(2)
+                Text(player.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if player.isLive {
                 Label("پخش زنده", systemImage: "circle.fill")
@@ -43,13 +38,16 @@ private struct PlayerControls: View {
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                VStack(spacing: 2) {
-                    ProgressView(value: player.progress)
-                        .tint(.accentColor)
+                VStack(spacing: 3) {
+                    ProgressLine(value: player.progress).frame(height: 4)
+                        .accessibilityHidden(false)
+                        .accessibilityElement()
+                        .accessibilityLabel("موقعیت پخش")
+                        .accessibilityValue(Format.spoken(player.position) + " از " + Format.spoken(player.duration))
                     HStack {
                         Text(Format.clock(player.position))
                         Spacer()
-                        Text("-" + Format.clock(max(player.duration - player.position, 0)))
+                        Text("−" + Format.clock(max(player.duration - player.position, 0)))
                     }
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -99,7 +97,7 @@ private struct PlayerControls: View {
             player.toggle()
         } label: {
             ZStack {
-                Circle().fill(Color.accentColor)
+                Circle().fill(Theme.accentFill)
                 if player.isBuffering {
                     ProgressView().tint(.white)
                 } else {
@@ -112,9 +110,10 @@ private struct PlayerControls: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(player.isPlaying ? (player.isLive ? "توقف" : "مکث") : "پخش")
+        .accessibilityAddTraits(.startsMediaSession)
     }
 
-    /// Previous / next follow the reading direction, as Apple advises for right-to-left layouts.
+    /// The whole row follows the reading direction, as on iPhone (Apple HIG, Right to left).
     private func control(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button {
             Haptics.tap()
@@ -156,7 +155,7 @@ private struct PlayerOptions: View {
     var body: some View {
         List {
             if let album = player.album, album.items.count > 1 {
-                Section("فایل‌ها") {
+                Section("بخش‌ها") {
                     ForEach(Array(album.items.enumerated()), id: \.offset) { index, track in
                         Button {
                             Haptics.tap()
@@ -180,12 +179,12 @@ private struct PlayerOptions: View {
                 Section("سرعت") {
                     Picker("سرعت پخش", selection: Binding(get: { player.rate }, set: { player.setRate($0) })) {
                         ForEach(Player.speeds, id: \.self) { speed in
-                            Text(Format.fa(String(format: "%g", speed)) + "×").tag(speed)
+                            Text(Format.fa(String(format: "%g", speed)).replacingOccurrences(of: ".", with: "٫") + "×").tag(speed)
                         }
                     }
                 }
             }
-            Section("خواب") {
+            Section("زمان‌سنج خواب") {
                 if let until = player.sleepAt {
                     Button("لغو (" + Format.fa(until.formatted(date: .omitted, time: .shortened)) + ")") { player.sleep(afterMinutes: nil) }
                 } else {

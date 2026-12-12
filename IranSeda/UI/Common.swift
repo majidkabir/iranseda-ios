@@ -51,8 +51,11 @@ enum Theme {
 
     #if os(iOS)
     static let live = Color(UIColor { $0.userInterfaceStyle == .dark ? .systemRed : UIColor(red: 0.84, green: 0.0, blue: 0.08, alpha: 1) })
+    /// Behind white text: deep enough for 4.5:1 in both modes.
+    static let liveFill = Color(red: 0.80, green: 0.0, blue: 0.08)
     #else
     static let live = Color.red
+    static let liveFill = Color(red: 0.80, green: 0.0, blue: 0.08)
     #endif
 }
 
@@ -139,11 +142,14 @@ struct Artwork: View {
 struct Loader<T, Content: View>: View {
     private let load: () async throws -> T
     private let content: (T) -> Content
+    /// Stays on screen above the spinner or error (a hub's tab row), so it never blinks away.
+    private let header: AnyView?
     @State private var value: T?
     @State private var failure: String?
 
-    init(load: @escaping () async throws -> T, @ViewBuilder content: @escaping (T) -> Content) {
+    init(load: @escaping () async throws -> T, header: AnyView? = nil, @ViewBuilder content: @escaping (T) -> Content) {
         self.load = load
+        self.header = header
         self.content = content
     }
 
@@ -151,28 +157,41 @@ struct Loader<T, Content: View>: View {
         Group {
             if let value {
                 content(value)
-            } else if let failure {
-                ContentUnavailableView {
-                    Label("باز نشد", systemImage: "wifi.exclamationmark")
-                } description: {
-                    Text(failure)
-                } actions: {
-                    Button("تلاش دوباره") { Task { await run() } }
-                        .buttonStyle(ProminentButtonStyle())
+            } else if let header {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        header
+                        waiting.frame(minHeight: 320)
+                    }
                 }
             } else {
-                ProgressView()
-                    #if os(iOS)
-                    .controlSize(.large)
-                    #endif
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel("در حال بارگیری")
+                waiting
             }
         }
         .task { if value == nil { await run() } }
         #if os(iOS)
         .refreshable { await API.$wantsFresh.withValue(true) { await run() } }
         #endif
+    }
+
+    @ViewBuilder private var waiting: some View {
+        if let failure {
+            ContentUnavailableView {
+                Label("باز نشد", systemImage: "wifi.exclamationmark")
+            } description: {
+                Text(failure)
+            } actions: {
+                Button("تلاش دوباره") { Task { await run() } }
+                    .buttonStyle(ProminentButtonStyle())
+            }
+        } else {
+            ProgressView()
+                #if os(iOS)
+                .controlSize(.large)
+                #endif
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel("در حال بارگذاری")
+        }
     }
 
     private func run() async {
@@ -243,7 +262,8 @@ struct PlayGlyph: View {
             .font(.system(size: size * 0.38, weight: .bold))
             .foregroundStyle(active ? Color.white : Color.accentColor)
             .frame(width: size, height: size)
-            .background(active ? Color.accentColor : Color.accentColor.opacity(0.16), in: Circle())
+            // The deep fill keeps the white glyph at 5:1 in dark mode too.
+            .background(active ? Theme.accentFill : Color.accentColor.opacity(0.16), in: Circle())
             .contentTransition(.symbolEffect(.replace))
             .accessibilityHidden(true)
     }
@@ -253,6 +273,7 @@ struct PlayGlyph: View {
 /// placeholder art and the player.
 struct GirihPattern: View {
     var cell: CGFloat = 28
+    var color: Color = .white
 
     var body: some View {
         Canvas { context, size in
@@ -270,7 +291,7 @@ struct GirihPattern: View {
                         if k == 0 { star.move(to: p) } else { star.addLine(to: p) }
                     }
                     star.closeSubpath()
-                    context.stroke(star, with: .color(.white), lineWidth: 1)
+                    context.stroke(star, with: .color(color), lineWidth: 1)
                     x += cell
                 }
                 y += cell
@@ -327,5 +348,20 @@ struct SoftButtonStyle: ButtonStyle {
             .frame(minHeight: 50)
             .background(Color.secondary.opacity(configuration.isPressed ? 0.28 : 0.16), in: Capsule())
             .contentShape(Capsule())
+    }
+}
+
+/// A thin progress bar that fills in the reading direction.
+struct ProgressLine: View {
+    let value: Double
+    var fill: Color = .accentColor
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                Capsule().fill(fill).frame(width: max(2, geo.size.width * min(max(value, 0), 1)))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
