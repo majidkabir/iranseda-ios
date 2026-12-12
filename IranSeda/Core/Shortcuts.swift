@@ -4,7 +4,7 @@ import Foundation
 /// "Continue listening": the last book or station, from where you stopped.
 /// Works from Shortcuts, Spotlight, the Action button and Siri.
 struct ResumeListeningIntent: AudioPlaybackIntent {
-    static let title: LocalizedStringResource = "ادامه شنیدن"
+    static let title: LocalizedStringResource = "ادامهٔ شنیدن"
     static let description = IntentDescription("آخرین کتاب یا شبکه را از همان‌جا که مانده بود پخش می‌کند.")
 
     @MainActor
@@ -79,8 +79,8 @@ struct StationQuery: EntityQuery {
 struct SedaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: ResumeListeningIntent(),
-                    phrases: ["ادامه شنیدن در \(.applicationName)", "Resume \(.applicationName)"],
-                    shortTitle: "ادامه شنیدن",
+                    phrases: ["ادامهٔ شنیدن در \(.applicationName)", "Resume \(.applicationName)"],
+                    shortTitle: "ادامهٔ شنیدن",
                     systemImageName: "play.fill")
         AppShortcut(intent: PlayStationIntent(),
                     phrases: ["پخش \(\.$station) در \(.applicationName)", "Play \(\.$station) in \(.applicationName)"],

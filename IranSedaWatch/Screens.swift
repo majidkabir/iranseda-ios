@@ -155,7 +155,7 @@ private struct StationRow: View {
                         symbol: "dot.radiowaves.left.and.right", round: true)
                 if on {
                     Image(systemName: "waveform")
-                        .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                        .waving(player.isPlaying)
                         .foregroundStyle(Color.accentColor)
                         .accessibilityLabel("در حال پخش")
                 }
@@ -203,10 +203,10 @@ struct ChannelScreen: View {
                 Section {
                     Loader(load: { try await API.get(LiveInfo.self, live.feedAddress) }) { info in
                         VStack(alignment: .leading, spacing: 6) {
-                            Label("روی آنتن", systemImage: "circle.fill")
+                            Label("زنده", systemImage: "circle.fill")
                                 .font(.caption2.bold())
                                 .foregroundStyle(.red)
-                            Text(info.name).font(.headline).lineLimit(3)
+                            Text(Format.dropLiveTag(info.name)).font(.headline).lineLimit(3)
                             if !info.desc2.isEmpty {
                                 Text(info.desc2).font(.caption2).foregroundStyle(.secondary).lineLimit(3)
                             }
@@ -409,7 +409,7 @@ private struct HubRow: View {
             }
             .padding(.vertical, 2)
         } else {
-            ItemRow(image: hub.LogoImage, title: hub.title, symbol: "square.stack.fill")
+            ItemRow(image: hub.LogoImage, title: hub.title, symbol: "rectangle.stack.fill")
         }
     }
 }
@@ -576,28 +576,32 @@ struct DetailScreen: View {
             let saved = SavedItem(kind: .detail, url: url, title: detail.displayTitle, subtitle: detail.chTitle, image: detail.cover)
             List {
                 Section {
-                    VStack(spacing: 6) {
-                        Artwork(link: detail.cover, title: detail.displayTitle, symbol: "headphones")
-                            .frame(width: 84, height: 84)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                        Text(detail.displayTitle).font(.headline).multilineTextAlignment(.center)
-                        ForEach(detail.creditLines, id: \.self) { line in
-                            Text(line).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
+                    Artwork(link: detail.cover, title: "", symbol: "headphones")
+                        .frame(width: 72, height: 72)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
 
+                    // Play straight under the picture; the title is already at the top.
+                    let resumeAt = Player.resumeIndex(for: saved).flatMap { detail.items.indices.contains($0) ? $0 : nil }
+                    let finished = (Player.progress(for: saved) ?? 0) >= 0.99
                     Button {
                         Haptics.tap()
-                        player.play(detail, source: saved)
+                        let start = detail.items.count > 1 && detail.items[0].name.contains("نمونه") ? 1 : 0
+                        player.play(detail, at: finished ? start : (resumeAt ?? start), source: saved)
                         nav.showPlayer = true
                     } label: {
-                        Label(Player.progress(for: saved) == nil ? "پخش" : "ادامه", systemImage: "play.fill")
+                        Label(resumeAt != nil && !finished ? "ادامه" : "پخش", systemImage: "play.fill")
                             .font(.headline)
                     }
                     .listItemTint(Color.accentColor)
                     .disabled(detail.items.isEmpty)
+
+                    ForEach(detail.creditPairs, id: \.self) { credit in
+                        (Text(credit.role + ": ").foregroundStyle(.secondary) + Text(credit.names))
+                            .font(.caption2)
+                            .listRowBackground(Color.clear)
+                    }
                 }
 
                 Section(Format.fa(detail.items.count) + " فایل") {
@@ -659,7 +663,7 @@ private struct WatchTrackRow: View {
             HStack(spacing: 8) {
                 Image(systemName: isCurrent && player.isPlaying ? "waveform" : "play.fill")
                     .font(.caption)
-                    .symbolEffect(.variableColor.iterative, isActive: isCurrent && player.isPlaying)
+                    .waving(isCurrent && player.isPlaying)
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
@@ -717,7 +721,7 @@ struct SeriesScreen: View {
             List {
                 Section {
                     VStack(spacing: 6) {
-                        Artwork(link: info.imageurl, title: name, symbol: "square.stack.fill")
+                        Artwork(link: info.imageurl, title: name, symbol: "rectangle.stack.fill")
                             .frame(width: 84, height: 84)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                         Text(name).font(.headline).multilineTextAlignment(.center)
@@ -758,7 +762,7 @@ private struct OnAirScreen: View {
         Loader(load: { try await API.get(LiveInfo.self, url) }) { info in
             List {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(info.name).font(.headline)
+                    Text(Format.dropLiveTag(info.name)).font(.headline)
                     if !info.desc2.isEmpty { Text(info.desc2).font(.caption2).foregroundStyle(.secondary) }
                 }
                 AsyncButton {
@@ -853,7 +857,7 @@ struct SearchScreen: View {
                         NavigationLink {
                             FeedScreen(url: hub.link, title: hub.title)
                         } label: {
-                            Text("همه نتایج").foregroundStyle(Color.accentColor)
+                            Text("همهٔ نتایج").foregroundStyle(Color.accentColor)
                         }
                     }
                 }
@@ -907,7 +911,7 @@ struct SavedScreen: View {
                         ForEach(items) { item in
                             if item.kind == .home {
                                 NavigationLink { SavedDestination(item: item) } label: {
-                                    ItemRow(image: item.image, title: item.title, subtitle: item.subtitle, symbol: "square.stack.fill")
+                                    ItemRow(image: item.image, title: item.title, subtitle: item.subtitle, symbol: "rectangle.stack.fill")
                                 }
                             } else {
                                 PlaySavedButton(item: item)
@@ -917,7 +921,7 @@ struct SavedScreen: View {
                 }
             }
         }
-        .navigationTitle(part == .favorites ? "علاقه‌مندی‌ها" : "اخیر")
+        .navigationTitle(part == .favorites ? "علاقه‌مندی‌ها" : "تاریخچه")
     }
 }
 
@@ -944,7 +948,7 @@ struct DownloadsScreen: View {
                             for item in offsets.map({ downloads.items[$0] }) { downloads.delete(item) }
                         }
                     } footer: {
-                        Text(Format.fa(downloads.items.count) + " بخش · " + Format.bytes(downloads.totalBytes))
+                        Text(Format.fa(downloads.items.count) + " بخش، " + Format.bytes(downloads.totalBytes))
                     }
                 }
             }

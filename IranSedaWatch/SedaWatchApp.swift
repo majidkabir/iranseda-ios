@@ -109,7 +109,7 @@ struct WatchHome: View {
                     .listItemTint(Color.accentColor)
             }
             if let last = library.recents.first, player.album == nil, last.kind != .home {
-                Section("ادامه شنیدن") {
+                Section("ادامهٔ شنیدن") {
                     PlaySavedButton(item: last)
                 }
             }
@@ -129,7 +129,7 @@ struct WatchHome: View {
                     MenuLabel(title: "علاقه‌مندی‌ها", symbol: "heart.fill", color: .pink)
                 }
                 NavigationLink { SavedScreen(part: .recents) } label: {
-                    MenuLabel(title: "اخیر", symbol: "clock.fill", color: .orange)
+                    MenuLabel(title: "تاریخچه", symbol: "clock.fill", color: .orange)
                 }
                 NavigationLink { DownloadsScreen() } label: {
                     MenuLabel(title: "دانلودها", symbol: "arrow.down.circle.fill", color: .green)
@@ -139,7 +139,7 @@ struct WatchHome: View {
                 }
             }
         }
-        .navigationTitle("صدا")
+        .navigationTitle("Seda+")
     }
 }
 
@@ -171,12 +171,12 @@ struct NowPlayingRow: View {
                 .frame(width: 36, height: 36)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 1) {
-                Text(player.title).font(.footnote.weight(.semibold)).lineLimit(1)
+                Text(Format.dropLiveTag(player.title)).font(.footnote.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.85)
                 Text(player.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
             Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
-                .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                .waving(player.isPlaying)
                 .foregroundStyle(Color.accentColor)
         }
         .accessibilityElement(children: .combine)

@@ -4,6 +4,8 @@ struct SearchView: View {
     @StateObject private var model = SearchModel()
     @State private var query: String
     @AppStorage("search.recent") private var recentText = ""
+    @State private var hubs: [Hub] = []
+    @State private var pageFor: String?
     private let preview = 5
 
     private var recent: [String] { recentText.split(separator: "\n").map(String.init) }
@@ -18,27 +20,46 @@ struct SearchView: View {
         let found = model.hubs.filter { !$0.boxes.isEmpty }
         let failed = model.hubs.filter(\.failed)
         Group {
-            if trimmed.count < 2 && !recent.isEmpty {
-                List {
-                    Section {
-                        ForEach(recent, id: \.self) { text in
-                            Button { query = text } label: {
-                                Label(text, systemImage: "clock.arrow.circlepath").foregroundStyle(.primary)
+            if trimmed.count < 2 {
+                // Before typing: recent searches, then the collections to browse.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        if !recent.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                SectionHeader(title: "جست‌وجوهای اخیر")
+                                VStack(spacing: 0) {
+                                    ForEach(recent, id: \.self) { text in
+                                        HStack {
+                                            Button { query = text } label: {
+                                                Label(text, systemImage: "clock.arrow.circlepath")
+                                                    .foregroundStyle(.primary)
+                                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                                    .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+                                            Button { recentText = recent.filter { $0 != text }.joined(separator: "\n") } label: {
+                                                Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(.secondary)
+                                                    .frame(width: 44, height: 44)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityLabel("حذف «" + text + "»")
+                                        }
+                                        .padding(.horizontal, Theme.gutter)
+                                    }
+                                }
                             }
-                            .deleteSwipe { recentText = recent.filter { $0 != text }.joined(separator: "\n") }
                         }
-                    } header: {
-                        Text("جست‌وجوهای اخیر")
+                        if !hubs.isEmpty {
+                            VStack(alignment: .leading, spacing: 12) {
+                                SectionHeader(title: "مرور")
+                                HubGrid(hubs: hubs)
+                            }
+                        }
                     }
+                    .padding(.vertical, 12)
                 }
-                .listStyle(.insetGrouped)
-                .readableWidth()
-            } else if trimmed.count < 2 {
-                ContentUnavailableView {
-                    Label("جست‌وجو", systemImage: "magnifyingglass")
-                } description: {
-                    Text("نام کتاب، نویسنده، راوی، برنامه یا شبکه را بنویسید.")
-                }
+                .readableWidth(1000)
+                .background(Color(.systemGroupedBackground).ignoresSafeArea())
             } else if stations.isEmpty && found.isEmpty && !model.isSearching && model.searched == trimmed {
                 if failed.isEmpty {
                     NoResults(text: trimmed)
@@ -48,7 +69,7 @@ struct SearchView: View {
                     } description: {
                         Text("سرور پاسخ نداد. دوباره تلاش کنید.")
                     } actions: {
-                        Button("تلاش دوباره") { retry(trimmed) }.buttonStyle(.borderedProminent)
+                        Button("تلاش دوباره") { retry(trimmed) }.buttonStyle(ProminentButtonStyle())
                     }
                 }
             } else {
@@ -56,9 +77,7 @@ struct SearchView: View {
                     if !stations.isEmpty {
                         Section("شبکه‌های رادیویی") {
                             ForEach(stations) { channel in
-                                NavigationLink { ChannelView(channel: channel) } label: {
-                                    row(image: channel.logo, title: channel.title, subtitle: Format.dropLiveTag(channel.name), symbol: "dot.radiowaves.left.and.right", fit: true)
-                                }
+                                StationRow(channel: channel) { pageFor = channel.id }
                             }
                         }
                     }
@@ -77,7 +96,7 @@ struct SearchView: View {
                                 NavigationLink {
                                     FeedScreen(url: hub.link, title: "«\(trimmed)» در \(hub.title)", asList: true)
                                 } label: {
-                                    Label(hub.hasMore ? "همه نتایج" : "همه \(Format.fa(hub.boxes.count)) نتیجه", systemImage: "list.bullet")
+                                    Label(hub.hasMore ? "همهٔ نتایج" : "همهٔ \(Format.fa(hub.boxes.count)) نتیجه", systemImage: "list.bullet")
                                         .foregroundStyle(.tint)
                                 }
                             }
@@ -98,12 +117,20 @@ struct SearchView: View {
                 .readableWidth()
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "کتاب، راوی، برنامه، شبکه…")
+        .searchable(text: $query, prompt: "کتاب، راوی، برنامه، شبکه…")
         .autocorrectionDisabled()
         .onSubmit(of: .search) { model.search(query) }
         .navigationTitle("جست‌وجو")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.prepare() }
+        .task {
+            if hubs.isEmpty, let config = try? await API.get(InitConfig.self, API.initPath) {
+                hubs = config.Base.filter { $0.UrlType == "base" && !$0.tabs.isEmpty }
+            }
+        }
+        .navigationDestination(item: $pageFor) { id in
+            if let channel = model.matchingChannels(trimmed).first(where: { $0.id == id }) { ChannelView(channel: channel) }
+        }
         // Search a moment after typing stops, so each keystroke is not a request.
         .task(id: query) {
             try? await Task.sleep(nanoseconds: 700_000_000)

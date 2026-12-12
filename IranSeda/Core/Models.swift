@@ -118,7 +118,7 @@ struct FeedBox: Decodable {
             if tag.tagvalue.isEmpty { return nil }
             return tag.tagname.isEmpty ? tag.tagvalue : Format.fa(tag.tagname + " " + tag.tagvalue)
         }
-        .joined(separator: " · ")
+        .joined(separator: "، ")
     }
 }
 
@@ -266,17 +266,19 @@ struct Episode: Decodable {
         return Format.fa(time.isEmpty ? date : date + "، " + time)
     }
 
-    /// "۲۳ آبان ۱۴۰۵"
+    /// "شنبه ۲۳ آبان ۱۴۰۵": with the weekday, which is how people remember a broadcast.
     var dateTitle: String {
         let parts = year.components(separatedBy: "-")
-        return Format.fa([day, month, parts.first ?? ""].filter { !$0.isEmpty }.joined(separator: " "))
+        let date = Format.fa([day, month, parts.first ?? ""].filter { !$0.isEmpty }.joined(separator: " "))
+        guard let weekday = Format.persianWeekday(day: day, month: month, year: parts.first ?? "") else { return date }
+        return weekday + " " + date
     }
 
-    /// "ساعت ۲۲:۰۰ · ۲ ساعت"
+    /// "۲۲:۰۰، ۲ ساعت" (the server's own "ساعت" before the time is dropped: it would read twice).
     var timeAndLength: String {
         let parts = year.components(separatedBy: "-")
-        let time = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
-        return [Format.fa(time), Format.length(seconds: Double(duration) ?? 0)].filter { !$0.isEmpty }.joined(separator: " · ")
+        let time = parts.count > 1 ? parts[1].replacingOccurrences(of: "ساعت", with: "").trimmingCharacters(in: .whitespaces) : ""
+        return [Format.fa(time), Format.length(seconds: Double(duration) ?? 0)].filter { !$0.isEmpty }.joined(separator: "، ")
     }
 }
 
@@ -383,6 +385,35 @@ enum Format {
         if m > 0 { parts.append(fa(m) + " دقیقه") }
         if s > 0 || parts.isEmpty { parts.append(fa(s) + " ثانیه") }
         return parts.joined(separator: " و ")
+    }
+
+    private static let persianMonths = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
+                                        "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"]
+
+    /// Latin digits from any of Persian/Arabic/Latin ones, for parsing.
+    static func latin(_ text: String) -> String {
+        String(text.map { ch -> Character in
+            if let v = ch.unicodeScalars.first?.value {
+                if (0x06F0...0x06F9).contains(v) { return Character(String(v - 0x06F0)) }
+                if (0x0660...0x0669).contains(v) { return Character(String(v - 0x0660)) }
+            }
+            return ch
+        })
+    }
+
+    /// "شنبه" for a Persian (solar hijri) date, or nil if it does not parse.
+    static func persianWeekday(day: String, month: String, year: String) -> String? {
+        guard let d = Int(latin(day).trimmingCharacters(in: .whitespaces)),
+              let y = Int(latin(year).trimmingCharacters(in: .whitespaces)),
+              let m = persianMonths.firstIndex(where: { month.contains($0) }) else { return nil }
+        var calendar = Calendar(identifier: .persian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Tehran") ?? .current
+        guard let date = calendar.date(from: DateComponents(year: y, month: m + 1, day: d)) else { return nil }
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.locale = Locale(identifier: "fa_IR")
+        f.dateFormat = "EEEE"
+        return f.string(from: date)
     }
 
     /// "امروز"، "دیروز"، "۳ روز پیش"…

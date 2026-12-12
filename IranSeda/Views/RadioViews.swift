@@ -17,7 +17,8 @@ struct RadioView: View {
                         ForEach(favorites) { channel in StationRow(channel: channel) { pageFor = channel.id } }
                     }
                 }
-                ForEach(grouped(shown), id: \.name) { group in
+                // A favourite is listed once, under "my stations".
+                ForEach(grouped(shown.filter { !library.isFavorite(Self.saved($0)) }), id: \.name) { group in
                     Section(group.name) {
                         ForEach(group.channels) { channel in StationRow(channel: channel) { pageFor = channel.id } }
                     }
@@ -34,6 +35,7 @@ struct RadioView: View {
         }
         .searchable(text: $query, prompt: "جست‌وجوی شبکه")
         .navigationTitle("رادیو")
+        .toolbarTitleDisplayMode(.inlineLarge)
     }
 
     static func saved(_ channel: Channel) -> SavedItem {
@@ -51,8 +53,9 @@ struct RadioView: View {
     }
 }
 
-/// Tap plays the station live (or pauses it when it is on); the (i) button opens its page.
-private struct StationRow: View {
+/// Tap plays the station live (or stops it when it is on); the (i) button opens its page.
+/// The same row is used in Radio and in Search.
+struct StationRow: View {
     let channel: Channel
     let openPage: () -> Void
     @EnvironmentObject private var player: Player
@@ -65,15 +68,15 @@ private struct StationRow: View {
                 if on { player.toggle() } else { try await Playback.playLive(channel) }
             } label: {
                 HStack(spacing: 12) {
-                    Artwork(link: channel.logo, title: channel.title, symbol: "dot.radiowaves.left.and.right", fit: true)
+                    Artwork(link: channel.logo, title: "", symbol: "dot.radiowaves.left.and.right", fit: true)
                         .frame(width: 48, height: 48)
-                        .clipShape(RoundedRectangle(cornerRadius: 11))
-                        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.black.opacity(0.08)))
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(.black.opacity(0.08)))
                         .overlay(alignment: .bottomTrailing) {
                             if on {
-                                Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                                Image(systemName: player.isPlaying ? "waveform" : "play.fill")
                                     .font(.system(size: 10, weight: .bold))
-                                    .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                                    .waving(player.isPlaying)
                                     .foregroundStyle(.white)
                                     .frame(width: 22, height: 22)
                                     .background(Color.accentColor, in: Circle())
@@ -149,7 +152,7 @@ struct ChannelView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal, Theme.gutter)
                 .padding(.vertical, 8)
-                .readableWidth()
+                .readableFrame(600)
             }
             if let current {
                 Group {
@@ -189,20 +192,11 @@ struct LiveTab: View {
             let side: CGFloat = sizeClass == .regular ? 300 : 210
             ScrollView {
                 VStack(spacing: 18) {
-                    ZStack {
-                        // The station's picture, large and blurred behind its sharp square copy.
-                        Artwork(link: info.image, title: channel?.title ?? info.name, symbol: "dot.radiowaves.left.and.right")
-                            .blur(radius: 30)
-                            .opacity(0.55)
-                            .clipped()
-                        Artwork(link: info.image, title: channel?.title ?? info.name, symbol: "dot.radiowaves.left.and.right")
-                            .frame(width: side, height: side)
-                            .clipShape(RoundedRectangle(cornerRadius: 20))
-                            .shadow(color: .black.opacity(0.25), radius: 18, y: 10)
-                    }
-                    .frame(height: side + 48)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.corner))
+                    Artwork(link: info.image, title: "", symbol: "dot.radiowaves.left.and.right")
+                        .frame(width: side, height: side)
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                        .shadow(color: .black.opacity(0.22), radius: 18, y: 10)
+                        .padding(.top, 8)
 
                     VStack(spacing: 8) {
                         LiveBadge()
@@ -211,7 +205,7 @@ struct LiveTab: View {
                             Text(info.desc2).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
                         if let next {
-                            Text("بعدی: " + Format.dropLiveTag(next.programname) + " · ساعت " + Format.time(epochMs: next.start))
+                            Text("بعدی: " + Format.dropLiveTag(next.programname) + "، " + Format.time(epochMs: next.start))
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 12).padding(.vertical, 6)
@@ -228,29 +222,25 @@ struct LiveTab: View {
                             nav.showPlayer = true
                         }
                     } label: {
-                        Label(on ? (player.isPlaying ? "در حال پخش · توقف" : "ادامهٔ پخش زنده") : "پخش زنده",
-                              systemImage: on && player.isPlaying ? "waveform" : "play.fill")
+                        Label(on && player.isPlaying ? "توقف" : "پخش زنده",
+                              systemImage: on && player.isPlaying ? "stop.fill" : "play.fill")
                             .labelStyle(.titleAndIcon)
-                            .symbolEffect(.variableColor.iterative, isActive: on && player.isPlaying)
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 32)
+                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    .buttonStyle(ProminentButtonStyle())
                     .disabled(info.PlayURL.isEmpty)
 
                     if !info.programHome.isEmpty {
                         NavigationLink { HomeInfoView(url: info.programHome, title: info.name) } label: {
                             Label("صفحهٔ برنامه", systemImage: "info.circle")
                                 .labelStyle(.titleAndIcon)
-                                .frame(maxWidth: .infinity, minHeight: 32)
+                                .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                    }
+                        .buttonStyle(SoftButtonStyle())
+                        }
                 }
                 .padding(Theme.gutter)
-                .readableWidth(640)
+                .readableFrame(640)
             }
             .task { await loadNext() }
         }
@@ -274,11 +264,14 @@ private struct ScheduleTab: View {
             if schedule.EPGRecords.isEmpty {
                 ContentUnavailableView("جدول پخش خالی است", systemImage: "calendar")
             } else {
+                ScrollViewReader { proxy in
                 List {
-                    ForEach(Array(schedule.EPGRecords.enumerated()), id: \.offset) { _, record in
+                    ForEach(Array(schedule.EPGRecords.enumerated()), id: \.offset) { index, record in
                         let live = record.status == "live"
                         AsyncButton {
-                            try await Playback.play(link: record.epgDesc)
+                            let saved = SavedItem(kind: .play, url: record.epgDesc, title: Format.dropLiveTag(record.programname),
+                                                  subtitle: "جدول پخش", image: record.image)
+                            try await Playback.play(link: record.epgDesc, source: saved)
                         } label: {
                             HStack(spacing: 12) {
                                 Text(Format.time(epochMs: record.start))
@@ -303,10 +296,18 @@ private struct ScheduleTab: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(record.epgDesc.isEmpty)
+                        .id(index)
                     }
                 }
                 .listStyle(.insetGrouped)
                 .readableWidth()
+                .onAppear {
+                    // Open at what is on now, not at midnight.
+                    if let live = schedule.EPGRecords.firstIndex(where: { $0.status == "live" }) {
+                        proxy.scrollTo(live, anchor: .center)
+                    }
+                }
+                }
             }
         }
     }
@@ -388,7 +389,8 @@ private struct ArchivePartView: View {
                 if !part.PlayUrlByTime.isEmpty {
                     Section {
                         AsyncButton {
-                            try await Playback.play(link: part.PlayUrlByTime)
+                            try await Playback.play(link: part.PlayUrlByTime,
+                                                    source: SavedItem(kind: .play, url: part.PlayUrlByTime, title: "آرشیو " + Format.fa(part.timeStr), subtitle: Format.fa(part.dateStr)))
                         } label: {
                             Label("پخش از ساعت " + Format.fa(part.timeStr), systemImage: "play.circle.fill")
                         }
@@ -397,7 +399,8 @@ private struct ArchivePartView: View {
                 Section("برنامه‌های این ساعت") {
                     ForEach(Array(part.programs.enumerated()), id: \.offset) { _, program in
                         AsyncButton {
-                            try await Playback.play(link: program.PlayUrl)
+                            try await Playback.play(link: program.PlayUrl,
+                                                    source: SavedItem(kind: .play, url: program.PlayUrl, title: program.progName, subtitle: "آرشیو", image: program.progCoverUrl))
                         } label: {
                             HStack(spacing: 12) {
                                 Artwork(link: program.progCoverUrl, title: program.progName, symbol: "mic.fill")
@@ -405,7 +408,7 @@ private struct ArchivePartView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(program.progName)
-                                    Text("\(program.progStart) · \(program.progDuration)")
+                                    Text("\(program.progStart)، \(program.progDuration)")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)

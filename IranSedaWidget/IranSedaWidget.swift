@@ -68,7 +68,7 @@ struct SedaWidgetView: View {
 
     private var rectangular: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Label(lockEntry?.isStation == true ? "پخش زنده" : "ادامه شنیدن",
+            Label(lockEntry?.isStation == true ? "پخش زنده" : "ادامهٔ شنیدن",
                   systemImage: lockEntry?.isStation == true ? "dot.radiowaves.left.and.right" : "headphones")
                 .font(.caption.weight(.semibold))
                 .widgetAccentable()
@@ -142,7 +142,7 @@ struct SedaWidgetView: View {
                 .frame(width: 40, height: 40)
                 .background(accent, in: RoundedRectangle(cornerRadius: 10))
             Spacer(minLength: 0)
-            Text(entry.isStation ? "پخش زنده" : "ادامه شنیدن")
+            Text(entry.isStation ? "پخش زنده" : "ادامهٔ شنیدن")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(accent)
             Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(2)

@@ -9,6 +9,7 @@ struct DetailView: View {
     @State private var expanded = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var titleShown = false
 
     var body: some View {
         Loader(load: {
@@ -18,40 +19,22 @@ struct DetailView: View {
         }) { detail in
             let saved = SavedItem(kind: .detail, url: url, title: detail.displayTitle, subtitle: detail.chTitle, image: detail.cover)
             let downloadable = detail.items.filter { downloads.canDownload($0) && !downloads.isDownloaded($0) }
+            let hero = HeroBlock(detail: detail, saved: saved, downloadable: downloadable, expanded: $expanded,
+                                 actions: { actions(detail: detail, saved: saved, downloadable: downloadable) })
+            let wide = sizeClass == .regular
+            HStack(alignment: .top, spacing: 0) {
+                if wide {
+                    // iPad: the book on one side, its parts on the other, as in Apple Podcasts.
+                    ScrollView { hero.padding(24) }
+                        .frame(width: 400)
+                        .background(Color(.systemGroupedBackground))
+                }
             List {
-                Section {
-                    VStack(spacing: 16) {
-                        Artwork(link: detail.cover, title: detail.displayTitle, symbol: "headphones")
-                            .frame(width: sizeClass == .regular ? 240 : 190, height: sizeClass == .regular ? 240 : 190)
-                            .clipShape(RoundedRectangle(cornerRadius: 18))
-                            .shadow(color: .black.opacity(0.18), radius: 16, y: 10)
-                        VStack(spacing: 6) {
-                            Text(detail.displayTitle).font(.display(.title2)).multilineTextAlignment(.center)
-                            // Writer, narrator, translator: the role small and grey, the name clear.
-                            ForEach(detail.creditPairs, id: \.self) { credit in
-                                (Text(credit.role + ": ").foregroundStyle(.secondary) + Text(credit.names).foregroundStyle(.primary).fontWeight(.medium))
-                                    .font(.subheadline)
-                                    .multilineTextAlignment(.center)
-                            }
-                        }
-                        actions(detail: detail, saved: saved, downloadable: downloadable)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .listRowSeparator(.hidden)
-
-                    let about = [detail.abstract, detail.desc].filter { !$0.isEmpty }.joined(separator: "\n\n")
-                    if !about.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(about)
-                                .font(.callout)
-                                .foregroundStyle(.primary.opacity(0.85))
-                                .lineSpacing(3)
-                                .lineLimit(expanded ? nil : 4)
-                            Button(expanded ? "کمتر" : "بیشتر") { withAnimation(.snappy) { expanded.toggle() } }
-                                .font(.subheadline.weight(.semibold))
-                                .buttonStyle(.borderless)
-                        }
+                if !wide {
+                    Section {
+                        hero
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     }
                 }
 
@@ -81,8 +64,9 @@ struct DetailView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .readableWidth()
-            .navigationTitle(detail.displayTitle)
+            .modifier(TitleOnScroll(shown: $titleShown, threshold: wide ? -1 : 300))
+            }
+            .navigationTitle(titleShown || wide ? detail.displayTitle : "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { FavoriteButton(item: saved) }
@@ -113,13 +97,12 @@ struct DetailView: View {
                         nav.showPlayer = true
                     }
                 } label: {
-                    Label(on ? (player.isPlaying ? "توقف" : "ادامه") : (resumeAt != nil && !finished ? "ادامه" : "پخش"),
+                    Label(on ? (player.isPlaying ? "مکث" : "ادامه") : (resumeAt != nil && !finished ? "ادامه" : "پخش"),
                           systemImage: on && player.isPlaying ? "pause.fill" : "play.fill")
                         .labelStyle(.titleAndIcon)
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(ProminentButtonStyle())
                 .disabled(detail.items.isEmpty)
                 .contextMenu {
                     Button { player.play(detail, at: start, source: saved); nav.showPlayer = true } label: {
@@ -127,19 +110,28 @@ struct DetailView: View {
                     }
                 }
 
-                if !downloadable.isEmpty {
+                let running = detail.items.filter { downloads.fraction(for: $0) != nil }.count
+                if running > 0 {
+                    let done = detail.items.filter { downloads.isDownloaded($0) }.count
+                    Label("در حال دانلود " + Format.fa(done + 1) + " از " + Format.fa(done + running), systemImage: "arrow.down.circle.dotted")
+                        .labelStyle(.titleAndIcon)
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                } else if !downloadable.isEmpty {
                     Button {
                         Haptics.tap()
                         downloads.downloadAll(of: detail)
                     } label: {
-                        Label("دانلود همه", systemImage: "arrow.down.circle")
+                        Label(downloadable.count == detail.items.count ? "دانلود همه" : "دانلود " + Format.fa(downloadable.count) + " بخش",
+                              systemImage: "arrow.down.circle")
                             .labelStyle(.titleAndIcon)
-                            .frame(maxWidth: .infinity, minHeight: 32)
+                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SoftButtonStyle())
+                    .accessibilityHint(Format.fa(downloadable.count) + " بخش برای شنیدن بدون اینترنت")
                 }
             }
-            .controlSize(.large)
             if let resumeAt, !finished, !on, detail.items.indices.contains(resumeAt) {
                 let track = detail.items[resumeAt]
                 Text("از «" + (track.name.isEmpty ? Format.fa(resumeAt + 1) : track.name) + "»" + remaining(track))
@@ -153,7 +145,7 @@ struct DetailView: View {
     private func remaining(_ track: Track) -> String {
         let total = (Double(track.duration) ?? 0) / 1000
         guard total > 0, let heard = player.resumePosition(for: track) else { return "" }
-        return " · " + Format.length(seconds: max(total - heard, 0)) + " مانده"
+        return "، " + Format.length(seconds: max(total - heard, 0)) + " مانده"
     }
 
     /// Where "play" starts: the first real part, skipping a sample clip at the top.
@@ -274,7 +266,7 @@ struct HomeInfoView: View {
             List {
                 Section {
                     VStack(spacing: 12) {
-                        Artwork(link: info.imageurl, title: name, symbol: "square.stack.fill")
+                        Artwork(link: info.imageurl, title: "", symbol: "rectangle.stack.fill")
                             .frame(width: sizeClass == .regular ? 200 : 150, height: sizeClass == .regular ? 200 : 150)
                             .clipShape(RoundedRectangle(cornerRadius: 18))
                             .shadow(color: .black.opacity(0.18), radius: 14, y: 8)
@@ -289,10 +281,11 @@ struct HomeInfoView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
+                    .listRowBackground(Color.clear)
                 }
 
                 if let episodesTab {
-                    LatestEpisodes(tab: episodesTab)
+                    LatestEpisodes(tab: episodesTab, seriesName: name)
                 }
 
                 let others = tabs.filter { $0.id != episodesTab?.id }
@@ -318,7 +311,7 @@ struct HomeInfoView: View {
                 ToolbarItem(placement: .topBarTrailing) { FavoriteButton(item: saved) }
             }
         }
-        .navigationTitle(title)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -337,6 +330,8 @@ struct HomeInfoView: View {
 /// The first few episodes of a series, with a link to all of them.
 private struct LatestEpisodes: View {
     let tab: LinkTab
+    let seriesName: String
+    @EnvironmentObject private var nav: AppNav
     private struct Row {
         var title: String
         var subtitle: String
@@ -353,6 +348,22 @@ private struct LatestEpisodes: View {
         Section {
             if !loaded {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 60)
+            }
+            if let first = rows.first, !first.link.isEmpty {
+                // The series' one obvious action: play the newest (or first) episode.
+                AsyncButton {
+                    let saved = SavedItem(kind: first.play ? .play : .detail, url: first.link, title: first.title, subtitle: seriesName, image: "")
+                    try await Playback.play(link: first.link, source: saved)
+                    nav.showPlayer = true
+                } label: {
+                    Label("پخش «" + first.title + "»", systemImage: "play.fill")
+                        .labelStyle(.titleAndIcon)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(ProminentButtonStyle())
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
             }
             ForEach(Array(rows.prefix(5).enumerated()), id: \.offset) { _, row in
                 if row.play {
@@ -374,12 +385,12 @@ private struct LatestEpisodes: View {
             if loaded && (rows.count > 5 || more) {
                 NavigationLink {
                     if tab.type == "1" {
-                        EpisodesView(url: tab.feedAddress, title: tab.title)
+                        EpisodesView(url: tab.feedAddress, title: seriesName)
                     } else {
                         FeedScreen(url: tab.feedAddress, title: tab.title, asList: true)
                     }
                 } label: {
-                    Text("همه " + tab.title + (total > 0 ? " (" + Format.fa(total) + ")" : ""))
+                    Text("همهٔ " + tab.title + (total > 0 ? " (" + Format.fa(total) + ")" : ""))
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
                 }
@@ -461,16 +472,19 @@ struct EpisodesView: View {
                 // A line every episode shares ("خبر، موسیقی و ترافیک") is said once, above the list.
                 let shared = Set(list.episodes.map { $0.description1.trimmingCharacters(in: .whitespaces) })
                 let common = shared.count == 1 ? (shared.first ?? "") : ""
+                let times = Set(list.episodes.map(\.timeAndLength))
+                let commonTime = times.count == 1 && list.episodes.count > 1 ? (times.first ?? "") : ""
                 List {
                     Section {
                         ForEach(Array(list.episodes.enumerated()), id: \.offset) { _, episode in
                             let extra = common.isEmpty ? episode.description1.trimmingCharacters(in: .whitespaces) : ""
                             EpisodeRow(title: episode.dateTitle,
-                                       subtitle: [episode.timeAndLength, extra].filter { !$0.isEmpty }.joined(separator: " · "),
+                                       subtitle: [commonTime.isEmpty ? episode.timeAndLength : "", extra].filter { !$0.isEmpty }.joined(separator: "، "),
                                        link: episode.PlayURL)
                         }
                     } header: {
-                        if !common.isEmpty { Text(common) }
+                        let head = [common, commonTime.isEmpty ? "" : "پخش " + commonTime].filter { !$0.isEmpty }.joined(separator: "، ")
+                        if !head.isEmpty { Text(head) }
                     } footer: {
                         Text(Format.fa(list.episodes.count) + " قسمت")
                     }
@@ -481,5 +495,67 @@ struct EpisodesView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.large)
+    }
+}
+
+/// The book's picture, title, people, actions and description.
+private struct HeroBlock<Actions: View>: View {
+    let detail: PlayerDetail
+    let saved: SavedItem
+    let downloadable: [Track]
+    @Binding var expanded: Bool
+    @ViewBuilder let actions: () -> Actions
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Artwork(link: detail.cover, title: "", symbol: "headphones")
+                .frame(width: sizeClass == .regular ? 300 : 200, height: sizeClass == .regular ? 300 : 200)
+                .clipShape(RoundedRectangle(cornerRadius: 20))
+                .shadow(color: .black.opacity(0.2), radius: 18, y: 10)
+            VStack(spacing: 6) {
+                Text(detail.displayTitle).font(.display(.title2)).multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                // Writer, narrator, translator: the role small and grey, the name clear.
+                ForEach(detail.creditPairs, id: \.self) { credit in
+                    (Text(credit.role + ": ").foregroundStyle(.secondary) + Text(credit.names).foregroundStyle(.primary).fontWeight(.medium))
+                        .font(.subheadline)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            actions()
+            let about = [detail.abstract, detail.desc].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            if !about.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(about)
+                        .font(.callout)
+                        .foregroundStyle(.primary.opacity(0.85))
+                        .lineSpacing(3)
+                        .lineLimit(expanded ? nil : 4)
+                    Button(expanded ? "کمتر" : "بیشتر") { withAnimation(.snappy) { expanded.toggle() } }
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.borderless)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Shows the navigation title only once the page's own big title has scrolled away.
+struct TitleOnScroll: ViewModifier {
+    @Binding var shown: Bool
+    let threshold: CGFloat
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *), threshold > 0 {
+            content.onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top > threshold
+            } action: { _, now in
+                withAnimation(.easeInOut(duration: 0.2)) { shown = now }
+            }
+        } else {
+            content.onAppear { shown = true }
+        }
     }
 }

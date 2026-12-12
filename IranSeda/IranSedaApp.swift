@@ -102,7 +102,7 @@ struct RootView: View {
                 if !hubs.isEmpty && sizeClass == .regular {
                     TabSection("کتاب، پادکست و بیشتر") {
                         ForEach(hubs) { hub in
-                            Tab(hub.title, systemImage: hub.symbol ?? "square.stack.fill", value: RootTab.hub(hub.Id)) {
+                            Tab(hub.title, systemImage: hub.symbol ?? "rectangle.stack.fill", value: RootTab.hub(hub.Id)) {
                                 page { HubView(hub: hub) }
                             }
                             .defaultVisibility(.hidden, for: .tabBar)

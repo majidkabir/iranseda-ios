@@ -29,8 +29,25 @@ enum Typography {
     }
 }
 
-/// On iPad, keep reading columns to a comfortable width in the middle of the screen.
+/// On iPad, keep reading columns to a comfortable width in the middle of a scrolling list,
+/// while the list's background still runs edge to edge.
 struct ReadableWidth: ViewModifier {
+    var max: CGFloat = 720
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var width: CGFloat = 0
+    func body(content: Content) -> some View {
+        if sizeClass == .regular {
+            content
+                .contentMargins(.horizontal, Swift.max(0, (width - max) / 2), for: .scrollContent)
+                .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { width = $0 }
+        } else {
+            content
+        }
+    }
+}
+
+/// The same column for a view that does not scroll by itself.
+struct ReadableFrame: ViewModifier {
     var max: CGFloat = 720
     @Environment(\.horizontalSizeClass) private var sizeClass
     func body(content: Content) -> some View {
@@ -40,6 +57,11 @@ struct ReadableWidth: ViewModifier {
             content
         }
     }
+}
+
+extension View {
+    func readableWidth(_ max: CGFloat = 720) -> some View { modifier(ReadableWidth(max: max)) }
+    func readableFrame(_ max: CGFloat = 720) -> some View { modifier(ReadableFrame(max: max)) }
 }
 
 /// "No results" in Persian (the system version is English-only, as iOS has no Persian interface).
@@ -59,7 +81,6 @@ extension View {
         }
     }
 
-    func readableWidth(_ max: CGFloat = 720) -> some View { modifier(ReadableWidth(max: max)) }
 }
 
 struct SectionHeader<Destination: View>: View {

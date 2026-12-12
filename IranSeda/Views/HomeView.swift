@@ -1,79 +1,93 @@
 import SwiftUI
 
-private struct HomeData {
-    var config: InitConfig
-    var channels: [Channel]
-}
-
 /// First screen: continue listening, live radio, and the collections.
+/// "Continue listening" comes from the device itself, so it is there even with no connection.
 struct HomeView: View {
     @EnvironmentObject private var library: Library
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var openItem: SavedItem?
     @State private var openChannel: String?
+    @State private var hubs: [Hub]?
+    @State private var channels: [Channel]?
+    @State private var failed = false
 
     var body: some View {
-        Loader(load: load) { data in
-            let hubs = data.config.Base.filter { $0.UrlType == "base" && !$0.tabs.isEmpty }
-            let national = data.channels.filter { $0.typeTitle == (data.channels.first?.typeTitle ?? "") }
-            // Only things you can go on with: books and episodes you started and did not finish.
-            let resumable = library.recents.filter { item in
-                item.kind != .channel && (Player.progress(for: item) ?? 0) < 0.99
-            }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 30) {
-                    if !resumable.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            SectionHeader(title: "ادامه شنیدن")
-                            shelf(Array(resumable.prefix(10))) { item in
-                                SavedCard(item: item, size: sizeClass == .regular ? 176 : 136) { openItem = item }
-                            }
-                        }
-                    }
-
-                    if !national.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            SectionHeader(title: "رادیو زنده", more: "همه") { RadioView() }
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                LazyHStack(alignment: .top, spacing: 16) {
-                                    ForEach(national) { channel in
-                                        StationBubble(channel: channel, size: sizeClass == .regular ? 92 : 72) { openChannel = channel.id }
-                                    }
-                                }
-                                .padding(.horizontal, Theme.gutter)
-                                .padding(.vertical, 2)
-                            }
-                        }
-                    }
-
+        // Only things you can go on with: books and episodes you started and did not finish.
+        let resumable = library.recents.filter { item in
+            item.kind != .channel && (Player.progress(for: item) ?? 0) < 0.99
+        }
+        let national = (channels ?? []).filter { $0.typeTitle == (channels?.first?.typeTitle ?? "") }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 30) {
+                if !resumable.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "کتاب، پادکست و بیشتر")
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: sizeClass == .regular ? 220 : 150), spacing: 12)], spacing: 12) {
-                            ForEach(hubs) { hub in
-                                NavigationLink { HubView(hub: hub) } label: { HubTile(hub: hub) }
-                                    .buttonStyle(.plain)
-                            }
+                        SectionHeader(title: "ادامهٔ شنیدن")
+                        shelf(Array(resumable.prefix(10))) { item in
+                            SavedCard(item: item) { openItem = item }
                         }
-                        .padding(.horizontal, Theme.gutter)
                     }
                 }
-                .padding(.vertical, 12)
+
+                if channels == nil && hubs == nil && !failed {
+                    SkeletonShelf()
+                } else if failed && channels == nil && hubs == nil {
+                    ContentUnavailableView {
+                        Label("اتصال برقرار نشد", systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text(resumable.isEmpty ? "اینترنت را بررسی کنید." : "بخش‌های بالا بدون اینترنت هم کار می‌کنند؛ دانلودها در کتابخانه‌اند.")
+                    } actions: {
+                        Button("تلاش دوباره") { Task { await load(fresh: true) } }
+                            .buttonStyle(ProminentButtonStyle())
+                    }
+                }
+
+                if !national.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionHeader(title: "رادیو زنده", more: "همه") { RadioView() }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(alignment: .top, spacing: 16) {
+                                ForEach(national) { channel in
+                                    StationBubble(channel: channel, size: sizeClass == .regular ? 92 : 72) { openChannel = channel.id }
+                                }
+                            }
+                            .padding(.horizontal, Theme.gutter)
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+
+                if let hubs, !hubs.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionHeader(title: "کتاب، پادکست و بیشتر")
+                        HubGrid(hubs: hubs)
+                    }
+                }
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationDestination(item: $openItem) { SavedItemDestination(item: $0) }
-            .navigationDestination(item: $openChannel) { id in
-                if let channel = data.channels.first(where: { $0.id == id }) { ChannelView(channel: channel) }
-            }
+            .padding(.vertical, 12)
+        }
+        .readableWidth(1100)
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .refreshable { await load(fresh: true) }
+        .task { if hubs == nil && channels == nil { await load(fresh: false) } }
+        .navigationDestination(item: $openItem) { SavedItemDestination(item: $0) }
+        .navigationDestination(item: $openChannel) { id in
+            if let channel = channels?.first(where: { $0.id == id }) { ChannelView(channel: channel) }
         }
         .navigationTitle("خانه")
+        .toolbarTitleDisplayMode(.inlineLarge)
     }
 
-    private func load() async throws -> HomeData {
-        async let config = API.get(InitConfig.self, API.initPath)
-        async let radio = try? API.get(RadioList.self, API.radioPath)
-        let loadedConfig = try await config
-        let loadedRadio = await radio
-        return HomeData(config: loadedConfig, channels: loadedRadio?.channels ?? [])
+    private func load(fresh: Bool) async {
+        failed = false
+        await API.$wantsFresh.withValue(fresh) {
+            async let config = try? API.get(InitConfig.self, API.initPath)
+            async let radio = try? API.get(RadioList.self, API.radioPath)
+            let (c, r) = await (config, radio)
+            if let c { hubs = c.Base.filter { $0.UrlType == "base" && !$0.tabs.isEmpty } }
+            if let r { channels = r.channels }
+            failed = c == nil && r == nil
+        }
     }
 
     private func shelf<Item: Identifiable, Card: View>(_ items: [Item], @ViewBuilder card: @escaping (Item) -> Card) -> some View {
@@ -86,26 +100,71 @@ struct HomeView: View {
     }
 }
 
+/// The collections as tiles (Home, and Search before you type).
+struct HubGrid: View {
+    let hubs: [Hub]
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: sizeClass == .regular ? 220 : 150), spacing: 12)], spacing: 12) {
+            ForEach(hubs) { hub in
+                NavigationLink { HubView(hub: hub) } label: { HubTile(hub: hub) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, Theme.gutter)
+    }
+}
+
+/// Grey placeholders in the shape of the content while it loads.
+struct SkeletonShelf: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            RoundedRectangle(cornerRadius: 6).fill(.quaternary).frame(width: 120, height: 22)
+                .padding(.horizontal, Theme.gutter)
+            HStack(spacing: 16) {
+                ForEach(0..<4, id: \.self) { _ in
+                    VStack(spacing: 8) {
+                        Circle().fill(.quaternary).frame(width: 72, height: 72)
+                        RoundedRectangle(cornerRadius: 4).fill(.quaternary).frame(width: 50, height: 12)
+                    }
+                }
+            }
+            .padding(.horizontal, Theme.gutter)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                ForEach(0..<6, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: Theme.corner).fill(.quaternary).frame(height: 68)
+                }
+            }
+            .padding(.horizontal, Theme.gutter)
+        }
+        .accessibilityLabel("در حال بارگیری")
+    }
+}
+
 /// A book you started: one tap goes on where you stopped; long-press opens its page.
 struct SavedCard: View {
     let item: SavedItem
-    var size: CGFloat = 136
     let openPage: () -> Void
-    @EnvironmentObject private var nav: AppNav
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: Library
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @ScaledMetric(relativeTo: .subheadline) private var scaled: CGFloat = 136
+
+    private var size: CGFloat { min(sizeClass == .regular ? max(scaled, 176) : scaled, 220) }
 
     var body: some View {
         let done = Player.progress(for: item)
         let on = player.isOn(item)
+        // One tap plays (the mini player appears); the full player stays a tap away.
         AsyncButton {
             if item.kind == .home { openPage(); return }
             if on { player.toggle() } else { try await Playback.play(saved: item) }
-            nav.showPlayer = true
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 // No title on the tile itself: it is printed right below, and the play bar sits on the tile.
-                Artwork(link: item.image, title: "", symbol: item.kind == .home ? "square.stack.fill" : "headphones")
+                Artwork(link: item.image, title: "", symbol: item.kind == .home ? "rectangle.stack.fill" : "headphones")
                     .frame(width: size, height: size)
                     .overlay(alignment: .bottom) {
                         ZStack(alignment: .bottom) {
@@ -126,20 +185,20 @@ struct SavedCard: View {
                     }
                     .clipShape(RoundedRectangle(cornerRadius: Theme.corner))
                     .overlay(RoundedRectangle(cornerRadius: Theme.corner).strokeBorder(.black.opacity(0.06)))
-                Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             }
             .frame(width: size, alignment: .leading)
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button(action: openPage) { Label("رفتن به صفحه", systemImage: "arrow.up.forward.square") }
+            Button(action: openPage) { Label("رفتن به صفحهٔ کتاب", systemImage: "arrow.up.forward.square") }
             let fav = library.isFavorite(item)
             Button { library.toggleFavorite(item) } label: {
                 Label(fav ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها", systemImage: fav ? "heart.slash" : "heart")
             }
             Button(role: .destructive) { library.removeRecent(item) } label: {
-                Label("حذف از ادامه شنیدن", systemImage: "minus.circle")
+                Label("حذف از ادامهٔ شنیدن", systemImage: "minus.circle")
             }
         }
         .accessibilityElement(children: .combine)
@@ -179,9 +238,9 @@ private struct StationBubble: View {
                     }
                     .overlay(alignment: .bottomTrailing) {
                         if on {
-                            Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                            Image(systemName: player.isPlaying ? "waveform" : "play.fill")
                                 .font(.caption2.weight(.bold))
-                                .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                                .waving(player.isPlaying)
                                 .foregroundStyle(.white)
                                 .frame(width: 26, height: 26)
                                 .background(Color.accentColor, in: Circle())
@@ -196,7 +255,7 @@ private struct StationBubble: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button(action: openPage) { Label("صفحه شبکه", systemImage: "info.circle") }
+            Button(action: openPage) { Label("صفحهٔ شبکه", systemImage: "info.circle") }
             let saved = RadioView.saved(channel)
             let fav = library.isFavorite(saved)
             Button { library.toggleFavorite(saved) } label: {
@@ -210,7 +269,7 @@ private struct StationBubble: View {
     }
 }
 
-private struct HubTile: View {
+struct HubTile: View {
     let hub: Hub
 
     var body: some View {
@@ -223,7 +282,7 @@ private struct HubTile: View {
                     .background(Theme.gradient(for: hub.title, symbol: symbol), in: RoundedRectangle(cornerRadius: 12))
             } else {
                 // Collections the app has no symbol for (station sites and the like) show the service's own logo.
-                Artwork(link: hub.LogoImage, title: hub.title, symbol: "square.stack.fill", fit: true)
+                Artwork(link: hub.LogoImage, title: hub.title, symbol: "rectangle.stack.fill", fit: true)
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
@@ -277,6 +336,7 @@ struct HubView: View {
         }
         .navigationTitle(hub.title)
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(SoftBottomEdge())
     }
 
     /// The service calls each collection's first tab "خانه", which would clash with the Home tab.
@@ -297,7 +357,7 @@ struct HubView: View {
                             .font(.subheadline.weight(on ? .semibold : .medium))
                             .padding(.horizontal, 16)
                             .padding(.vertical, 9)
-                            .background(on ? Color.accentColor : Color(.secondarySystemFill), in: Capsule())
+                            .background(on ? Theme.accentFill : Color(.secondarySystemFill), in: Capsule())
                             .foregroundStyle(on ? Color.white : Color.primary)
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
@@ -384,7 +444,7 @@ private struct FeedContent: View {
                 if hasMore {
                     if loadFailed {
                         Button("تلاش دوباره") { loadFailed = false }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(SoftButtonStyle())
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
                     } else {
@@ -396,7 +456,7 @@ private struct FeedContent: View {
                     }
                 } else if containers.count == 1, let only = containers.first, only.boxes.count > 5 {
                     // The end of a plain list: say so, with the count, so it is clear nothing is missing.
-                    Text("پایان فهرست · " + Format.fa(only.boxes.count) + " مورد")
+                    Text("پایان فهرست، " + Format.fa(only.boxes.count) + " مورد")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
@@ -404,7 +464,7 @@ private struct FeedContent: View {
                 }
             }
             .padding(.vertical, 12)
-            .readableWidth(960)
+            .readableFrame(960)
         }
         .swipeHost()
         .task(id: containers.count) { await preloadBanners() }
@@ -530,7 +590,7 @@ private struct BoxCard: View {
     var body: some View {
         let size: CGFloat = banner ? 288 : (circle ? 96 : 132)
         VStack(alignment: circle ? .center : .leading, spacing: 6) {
-            Artwork(link: box.image, title: box.title, symbol: circle ? "person.fill" : (box.URLType == "9" ? "headphones" : "square.stack.fill"))
+            Artwork(link: box.image, title: box.title, symbol: circle ? "person.fill" : (box.URLType == "9" ? "headphones" : "rectangle.stack.fill"))
                 .frame(width: size, height: banner ? 150 : size)
                 .clipShape(circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: Theme.corner)))
             if !box.title.isEmpty {
@@ -562,7 +622,7 @@ private struct BoxRow: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 4) {
                 Text(box.title).font(.body.weight(.medium)).lineLimit(2)
-                let meta = [box.subtitle, Format.duration(ms: box.duration)].filter { !$0.isEmpty }.joined(separator: " · ")
+                let meta = [box.subtitle, Format.duration(ms: box.duration)].filter { !$0.isEmpty }.joined(separator: "، ")
                 if !meta.isEmpty {
                     Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -574,5 +634,16 @@ private struct BoxRow: View {
         .padding(.vertical, 8)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// iOS 26: content fades out under the floating tab bar instead of showing through it.
+struct SoftBottomEdge: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .bottom)
+        } else {
+            content
+        }
     }
 }

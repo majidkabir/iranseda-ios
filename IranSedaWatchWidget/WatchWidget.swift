@@ -43,7 +43,7 @@ struct WatchWidgetView: View {
                 Label(entry?.title ?? "Seda+", systemImage: symbol)
             default:
                 VStack(alignment: .leading, spacing: 1) {
-                    Label(entry?.isStation == true ? "پخش زنده" : "ادامه شنیدن", systemImage: symbol)
+                    Label(entry?.isStation == true ? "پخش زنده" : "ادامهٔ شنیدن", systemImage: symbol)
                         .font(.caption2.weight(.semibold))
                         .widgetAccentable()
                     Text(entry?.title ?? "چیزی پخش کنید").font(.headline).lineLimit(1)

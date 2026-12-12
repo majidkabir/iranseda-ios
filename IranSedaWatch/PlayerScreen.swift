@@ -31,7 +31,7 @@ private struct PlayerControls: View {
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(player.title).font(.footnote.weight(.semibold)).lineLimit(2)
+                    Text(Format.dropLiveTag(player.title)).font(.footnote.weight(.semibold)).lineLimit(2)
                     Text(player.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -88,7 +88,9 @@ private struct PlayerControls: View {
         }
         .padding(.horizontal, 4)
         // Clear of the sheet's close button, which sits in the top corner.
-        .padding(.top, 30)
+        .padding(.top, 38)
+        // Clear of the page dots on the trailing edge.
+        .padding(.trailing, 6)
     }
 
     private var playButton: some View {
@@ -101,7 +103,7 @@ private struct PlayerControls: View {
                 if player.isBuffering {
                     ProgressView().tint(.white)
                 } else {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    Image(systemName: player.isPlaying ? (player.isLive ? "stop.fill" : "pause.fill") : "play.fill")
                         .font(.title2.weight(.bold))
                         .foregroundStyle(.white)
                 }
@@ -109,7 +111,7 @@ private struct PlayerControls: View {
             .frame(width: 58, height: 58)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(player.isPlaying ? "توقف" : "پخش")
+        .accessibilityLabel(player.isPlaying ? (player.isLive ? "توقف" : "مکث") : "پخش")
     }
 
     /// Previous / next follow the reading direction, as Apple advises for right-to-left layouts.
@@ -196,7 +198,7 @@ private struct PlayerOptions: View {
                 }
             }
             Section {
-                Button("توقف پخش", role: .destructive) {
+                Button("پایان پخش", role: .destructive) {
                     player.stop()
                     nav.showPlayer = false
                 }

@@ -50,9 +50,13 @@ extension PlayerDetail {
         let credit = credits
         var out: [CreditPair] = []
         if !credit.author.isEmpty { out.append(CreditPair(role: "نویسنده", names: credit.author)) }
-        if !credit.voice.isEmpty { out.append(CreditPair(role: credit.voiceLabel, names: credit.voice)) }
+        if !credit.voice.isEmpty {
+            // "راویان" when there is more than one voice.
+            let many = credit.voice.contains("،") && credit.voiceLabel == "راوی"
+            out.append(CreditPair(role: many ? "راویان" : credit.voiceLabel, names: credit.voice))
+        }
         if let translator = mainTags.first(where: { Self.clean($0.tagname).hasPrefix("ترجمه") && !$0.tagvalue.isEmpty }) {
-            out.append(CreditPair(role: "ترجمه", names: Self.names(translator.tagvalue)))
+            out.append(CreditPair(role: "مترجم", names: Self.names(translator.tagvalue)))
         }
         return out
     }

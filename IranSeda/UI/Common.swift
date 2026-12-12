@@ -27,7 +27,7 @@ enum Theme {
         case "mic.fill": return (Color(red: 0.20, green: 0.45, blue: 0.86), Color(red: 0.09, green: 0.22, blue: 0.53))
         case "music.note": return (Color(red: 0.14, green: 0.58, blue: 0.64), Color(red: 0.05, green: 0.30, blue: 0.38))
         case "teddybear.fill": return (Color(red: 0.90, green: 0.50, blue: 0.20), Color(red: 0.62, green: 0.24, blue: 0.10))
-        case "square.stack.fill": return (Color(red: 0.30, green: 0.35, blue: 0.75), Color(red: 0.14, green: 0.16, blue: 0.45))
+        case "rectangle.stack.fill", "rectangle.stack.fill": return (Color(red: 0.30, green: 0.35, blue: 0.75), Color(red: 0.14, green: 0.16, blue: 0.45))
         default: return nil
         }
     }
@@ -46,6 +46,9 @@ enum Theme {
     }
 
     /// "Live" red that stays readable on white (systemRed is too light for small text there).
+    /// Fill for primary buttons: dark enough for white text in both modes (5:1 or better).
+    static let accentFill = Color(red: 0.043, green: 0.478, blue: 0.341)
+
     #if os(iOS)
     static let live = Color(UIColor { $0.userInterfaceStyle == .dark ? .systemRed : UIColor(red: 0.84, green: 0.0, blue: 0.08, alpha: 1) })
     #else
@@ -96,6 +99,7 @@ struct Artwork: View {
                 } else {
                     let side = min(geo.size.width, geo.size.height)
                     Theme.gradient(for: title, symbol: symbol)
+                    if side >= 60 { GirihPattern().opacity(0.16) }
                     if side >= 110 && !title.isEmpty {
                         // A big tile names what it is, like a book cover.
                         VStack(alignment: .leading, spacing: 6) {
@@ -154,7 +158,7 @@ struct Loader<T, Content: View>: View {
                     Text(failure)
                 } actions: {
                     Button("تلاش دوباره") { Task { await run() } }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(ProminentButtonStyle())
                 }
             } else {
                 ProgressView()
@@ -242,5 +246,86 @@ struct PlayGlyph: View {
             .background(active ? Color.accentColor : Color.accentColor.opacity(0.16), in: Circle())
             .contentTransition(.symbolEffect(.replace))
             .accessibilityHidden(true)
+    }
+}
+
+/// A light eight-pointed-star lattice, after Persian girih tiles: the app's quiet signature on
+/// placeholder art and the player.
+struct GirihPattern: View {
+    var cell: CGFloat = 28
+
+    var body: some View {
+        Canvas { context, size in
+            let r = cell * 0.42
+            var y: CGFloat = 0
+            while y < size.height + cell {
+                var x: CGFloat = 0
+                while x < size.width + cell {
+                    let c = CGPoint(x: x, y: y)
+                    var star = Path()
+                    for k in 0..<16 {
+                        let angle = Double(k) * .pi / 8 - .pi / 2
+                        let radius = k.isMultiple(of: 2) ? r : r * 0.62
+                        let p = CGPoint(x: c.x + radius * CGFloat(cos(angle)), y: c.y + radius * CGFloat(sin(angle)))
+                        if k == 0 { star.move(to: p) } else { star.addLine(to: p) }
+                    }
+                    star.closeSubpath()
+                    context.stroke(star, with: .color(.white), lineWidth: 1)
+                    x += cell
+                }
+                y += cell
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Repeating symbol animations that stand still when Reduce Motion is on.
+private struct Waving: ViewModifier {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View {
+        content.symbolEffect(.variableColor.iterative, isActive: active && !reduceMotion)
+    }
+}
+
+private struct Pulsing: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View {
+        content.symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+    }
+}
+
+extension View {
+    /// The "playing" waveform; still under Reduce Motion.
+    func waving(_ active: Bool) -> some View { modifier(Waving(active: active)) }
+    func pulsing() -> some View { modifier(Pulsing()) }
+}
+
+/// Primary call to action: a filled capsule in the dark accent with white text.
+struct ProminentButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 50)
+            .background(Theme.accentFill.opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4), in: Capsule())
+            .contentShape(Capsule())
+    }
+}
+
+/// Secondary action: a neutral grey capsule, primary text and an accent icon.
+struct SoftButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 50)
+            .background(Color.secondary.opacity(configuration.isPressed ? 0.28 : 0.16), in: Capsule())
+            .contentShape(Capsule())
     }
 }

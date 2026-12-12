@@ -24,6 +24,7 @@ final class DownloadStore: ObservableObject {
     @Published private(set) var active: [String: DownloadedItem] = [:]
     @Published var lastError: String?
 
+    static let wifiOnlyKey = "downloads.wifiOnly"
     private let folder: URL
     private let indexFile: URL
     private var observations: [String: NSKeyValueObservation] = [:]
@@ -96,7 +97,11 @@ final class DownloadStore: ObservableObject {
 
         progress[key] = 0
         active[key] = entry
-        let task = URLSession.shared.downloadTask(with: url) { [weak self] temp, response, error in
+        var request = URLRequest(url: url)
+        // A setting can keep big files off the phone's data plan.
+        request.allowsCellularAccess = !UserDefaults.standard.bool(forKey: Self.wifiOnlyKey)
+        request.allowsExpensiveNetworkAccess = request.allowsCellularAccess
+        let task = URLSession.shared.downloadTask(with: request) { [weak self] temp, response, error in
             // The temporary file disappears when this handler returns, so move it here.
             var failure: String?
             var size: Int64?
