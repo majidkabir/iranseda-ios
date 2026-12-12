@@ -171,7 +171,7 @@ private struct StationRow: View {
             }
             .tint(.pink)
         }
-        .accessibilityHint("برای پخش زنده بزنید")
+        .accessibilityHint("پخش زنده را شروع می‌کند")
     }
 }
 
@@ -375,7 +375,7 @@ struct HubsScreen: View {
                 }
             }
         }
-        .navigationTitle("کتاب‌ها")
+        .watchTitle("کتاب و پادکست")
     }
 }
 
@@ -581,8 +581,15 @@ struct DetailScreen: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
+                    // The name under the cover (the bar title is kept short, clear of the clock).
+                    Text(detail.displayTitle)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                        .accessibilityAddTraits(.isHeader)
 
-                    // Play straight under the picture; the title is already at the top.
+                    // Play straight under the title.
                     let resumeAt = Player.resumeIndex(for: saved).flatMap { detail.items.indices.contains($0) ? $0 : nil }
                     let finished = (Player.progress(for: saved) ?? 0) >= 0.99
                     Button {
@@ -604,7 +611,7 @@ struct DetailScreen: View {
                     }
                 }
 
-                Section(Format.fa(detail.items.count) + " فایل") {
+                Section(Format.fa(detail.items.count) + " بخش") {
                     ForEach(Array(detail.items.enumerated()), id: \.offset) { index, track in
                         WatchTrackRow(detail: detail, index: index, track: track, source: saved)
                     }
@@ -616,7 +623,7 @@ struct DetailScreen: View {
                     if !left.isEmpty {
                         Button {
                             Haptics.tap()
-                            downloads.downloadAll(of: detail)
+                            downloads.downloadAll(of: detail, source: saved)
                         } label: {
                             Label("دانلود همه", systemImage: "arrow.down.circle")
                         }
@@ -635,7 +642,7 @@ struct DetailScreen: View {
                     }
                 }
             }
-            .navigationTitle("")
+            .watchTitle(detail.displayTitle)
         }
     }
 }

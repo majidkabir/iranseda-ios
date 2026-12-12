@@ -44,17 +44,17 @@ private struct PlaybackCommands: Commands {
                 .keyboardShortcut(.space, modifiers: [])
                 .disabled(player.album == nil)
             Button("۱۵ ثانیه عقب") { player.skip(-15) }
-                .keyboardShortcut(.rightArrow, modifiers: .command)
+                .keyboardShortcut(.leftArrow, modifiers: .command)
                 .disabled(player.album == nil || player.isLive)
             Button("۱۵ ثانیه جلو") { player.skip(15) }
-                .keyboardShortcut(.leftArrow, modifiers: .command)
+                .keyboardShortcut(.rightArrow, modifiers: .command)
                 .disabled(player.album == nil || player.isLive)
             Divider()
             Button("بخش قبلی") { player.previous() }
-                .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
                 .disabled(!player.hasPrevious)
             Button("بخش بعدی") { player.next() }
-                .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
                 .disabled(!player.hasNext)
         }
     }
@@ -176,6 +176,7 @@ struct RootView: View {
                             .defaultVisibility(.hidden, for: .tabBar)
                         }
                     }
+                    .defaultVisibility(.hidden, for: .tabBar)
                 }
                 Tab("جست‌وجو", systemImage: "magnifyingglass", value: RootTab.search, role: .search) {
                     page(.search) { SearchView(initialQuery: Demo.screen == "search" ? (UserDefaults.standard.string(forKey: "query") ?? "رادیو") : "") }
@@ -260,13 +261,23 @@ private struct MiniPlayerHost: ViewModifier {
         if #available(iOS 26.2, *) {
             content
                 .tabViewBottomAccessory(isEnabled: player.album != nil) {
-                    MiniPlayer(style: .accessory) { nav.showPlayer = true }
+                    AccessoryMiniPlayer { nav.showPlayer = true }
                         .matchedTransitionSource(id: "player", in: namespace)
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
         } else {
             content
         }
+    }
+}
+
+/// Reads where the accessory sits: full width above the tab bar, or inline beside the minimised bar.
+@available(iOS 26.2, *)
+private struct AccessoryMiniPlayer: View {
+    let open: () -> Void
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    var body: some View {
+        MiniPlayer(style: .accessory, compact: placement == .inline, open: open)
     }
 }
 

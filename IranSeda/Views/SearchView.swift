@@ -125,7 +125,7 @@ struct SearchView: View {
         .autocorrectionDisabled()
         .onSubmit(of: .search) { submitted = true; model.search(query) }
         .navigationTitle("جست‌وجو")
-        .navigationBarTitleDisplayMode(.inline)
+        .adaptiveLargeTitle()
         .task { await model.prepare() }
         .task {
             if hubs.isEmpty, let config = try? await API.get(InitConfig.self, API.initPath) {

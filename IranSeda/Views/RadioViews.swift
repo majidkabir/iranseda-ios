@@ -3,13 +3,18 @@ import SwiftUI
 /// All radio stations, grouped as the server groups them, with a search filter.
 struct RadioView: View {
     @EnvironmentObject private var library: Library
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var query = ""
     @State private var pageFor: String?
 
     var body: some View {
         Loader(load: { try await API.get(RadioList.self, API.radioPath) }) { list in
             let needle = query.trimmingCharacters(in: .whitespaces)
-            let shown = needle.isEmpty ? list.channels : list.channels.filter { $0.title.contains(needle) || $0.name.contains(needle) }
+            // Same matching as global search: Arabic ي/ك and half-spaces do not matter.
+            let key = SearchModel.normalize(needle)
+            let shown = key.isEmpty ? list.channels : list.channels.filter {
+                SearchModel.normalize($0.title).contains(key) || SearchModel.normalize($0.name).contains(key)
+            }
             let favorites = shown.filter { library.isFavorite(Self.saved($0)) }
             List {
                 if !favorites.isEmpty {
@@ -33,7 +38,8 @@ struct RadioView: View {
                 if let channel = list.channels.first(where: { $0.id == id }) { ChannelView(channel: channel) }
             }
         }
-        .searchable(text: $query, prompt: "جست‌وجوی شبکه")
+        .searchable(text: $query, placement: sizeClass == .regular ? .navigationBarDrawer(displayMode: .always) : .automatic,
+                    prompt: "جست‌وجوی شبکه")
         .navigationTitle("رادیو")
         .adaptiveLargeTitle()
     }
@@ -98,18 +104,19 @@ struct StationRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel(channel.title)
             .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : Format.dropLiveTag(channel.name))
-            .accessibilityHint(on ? "برای توقف بزنید" : "برای پخش زنده بزنید")
+            .accessibilityHint(on ? "پخش را متوقف می‌کند" : "پخش زنده را شروع می‌کند")
             .accessibilityAddTraits(.startsMediaSession)
             .accessibilityAction(named: "صفحهٔ شبکه", openPage)
 
             // Quiet grey: green is kept for playing.
             Button(action: openPage) {
                 Image(systemName: "info.circle")
-                    .font(.vz(.title3))
-                    .foregroundStyle(.secondary)
+                    .font(.title3)
+                    .foregroundStyle(Color(.secondaryLabel))
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.borderless)
+            .tint(Color(.secondaryLabel))
             .accessibilityLabel("صفحهٔ " + channel.title)
         }
         .frame(minHeight: 52)
@@ -155,7 +162,7 @@ struct ChannelView: View {
         let current = tabs.first { $0.id == selected } ?? tabs.first
         VStack(spacing: 0) {
             if tabs.count > 1 {
-                Picker("نما", selection: Binding(get: { current?.id ?? "" }, set: { selected = $0 })) {
+                Picker("نمای شبکه", selection: Binding(get: { current?.id ?? "" }, set: { selected = $0 })) {
                     ForEach(tabs) { tab in Text(tab.type == "1" ? "اکنون" : tab.title).tag(tab.id) }
                 }
                 .pickerStyle(.segmented)
@@ -175,11 +182,11 @@ struct ChannelView: View {
                                 Text("جدول پخش امروز").font(.display(.title3))
                                     .accessibilityAddTraits(.isHeader)
                                     .padding(.horizontal, 20).padding(.top, 12)
-                                ScheduleTab(url: schedule?.feedAddress ?? "")
+                                ScheduleTab(url: schedule?.feedAddress ?? "", channel: channel)
                             }
                         }
                     case "1": LiveTab(url: current.feedAddress, channel: channel)
-                    case "2": ScheduleTab(url: current.feedAddress)
+                    case "2": ScheduleTab(url: current.feedAddress, channel: channel)
                     case "3": ProgramsTab(url: current.feedAddress)
                     case "4": TimeArchiveTab(url: current.feedAddress)
                     default: FeedView(url: current.feedAddress)
@@ -222,6 +229,7 @@ struct LiveTab: View {
                     VStack(spacing: 8) {
                         LiveBadge()
                         Text(Format.dropLiveTag(info.name)).font(.display(.title2)).multilineTextAlignment(.center)
+                            .accessibilityAddTraits(.isHeader)
                         if !info.desc2.isEmpty {
                             Text(info.desc2).font(.vz(.callout)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
@@ -255,9 +263,10 @@ struct LiveTab: View {
                         NavigationLink { HomeInfoView(url: info.programHome, title: info.name) } label: {
                             Label("صفحهٔ برنامه", systemImage: "info.circle")
                                 .labelStyle(.titleAndIcon)
-                                .frame(maxWidth: .infinity)
+                                .font(.vz(.subheadline, .semibold))
+                                .frame(minHeight: 44)
                         }
-                        .buttonStyle(SoftButtonStyle())
+                        .buttonStyle(.borderless)
                         }
                 }
                 .padding(Theme.gutter)
@@ -284,6 +293,7 @@ struct LiveTab: View {
 
 private struct ScheduleTab: View {
     let url: String
+    var channel: Channel?
     @EnvironmentObject private var player: Player
 
     var body: some View {
@@ -298,8 +308,12 @@ private struct ScheduleTab: View {
                         let saved = SavedItem(kind: .play, url: record.epgDesc, title: Format.dropLiveTag(record.programname),
                                               subtitle: "جدول پخش", image: record.image)
                         let on = player.isOn(saved)
+                        let liveOn = live && channel.map { player.isOn(channel: $0.id) } == true
                         AsyncButton {
-                            if on { player.toggle() } else { try await Playback.play(link: record.epgDesc, source: saved) }
+                            // The programme on air plays the live stream.
+                            if live, let channel {
+                                if liveOn { player.toggle() } else { try await Playback.playLive(channel) }
+                            } else if on { player.toggle() } else { try await Playback.play(link: record.epgDesc, source: saved) }
                         } label: {
                             HStack(spacing: 12) {
                                 Text(Format.time(epochMs: record.start))
@@ -323,7 +337,7 @@ private struct ScheduleTab: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(record.epgDesc.isEmpty)
+                        .disabled(record.epgDesc.isEmpty && !(live && channel != nil))
                         .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : (live ? "پخش زنده" : ""))
                         .id(index)
                     }

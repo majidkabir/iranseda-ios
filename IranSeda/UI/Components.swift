@@ -29,9 +29,10 @@ extension Font {
         case .headline: size = 17; w = w ?? .semibold
         case .subheadline: size = 15
         case .callout: size = 16
-        case .footnote: size = 13
-        case .caption: size = 12
-        case .caption2: size = 11
+        // Persian at 11–12 pt is hard to read: the small styles are a point larger than SF's.
+        case .footnote: size = 14
+        case .caption: size = 13
+        case .caption2: size = 12
         default: size = 17
         }
         let face: String
@@ -115,6 +116,8 @@ extension View {
 struct SectionHeader<Destination: View>: View {
     let title: String
     var more: String = ""
+    /// When set, "more" runs this (for example, switching tabs) instead of pushing `destination`.
+    var action: (() -> Void)? = nil
     @ViewBuilder var destination: () -> Destination
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -123,19 +126,29 @@ struct SectionHeader<Destination: View>: View {
             Text(title).font(.display(sizeClass == .regular ? .title2 : .title3)).accessibilityAddTraits(.isHeader)
             Spacer()
             if !more.isEmpty {
-                NavigationLink(destination: destination) {
-                    HStack(spacing: 3) {
-                        Text(more)
-                        Image(systemName: "chevron.forward").font(.vz(.caption, .bold))
+                Group {
+                    if let action {
+                        Button(action: action) { moreLabel }
+                    } else {
+                        NavigationLink(destination: destination) { moreLabel }
                     }
-                    .font(.vz(.subheadline, .semibold))
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
                 }
                 .accessibilityLabel(more + "، " + title)
             }
         }
         .padding(.horizontal, Theme.gutter)
+    }
+}
+
+extension SectionHeader {
+    fileprivate var moreLabel: some View {
+        HStack(spacing: 3) {
+            Text(more)
+            Image(systemName: "chevron.forward").font(.vz(.caption, .bold))
+        }
+        .font(.vz(.subheadline, .semibold))
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 
@@ -215,13 +228,16 @@ struct VoiceLine: View {
 
     var body: some View {
         if CreditStore.applies(urlType: urlType, link: link) {
-            let shown = text ?? CreditStore.cachedVoiceLine(link) ?? ""
+            let line = text ?? CreditStore.cachedVoiceLine(link) ?? ""
+            // On narrow cards the role word goes: "با صدای رضا جهانی".
+            let shown = reserveSpace ? Self.compact(line) : line
             Group {
                 if !shown.isEmpty {
                     Text(shown)
                         .font(.vz(.caption))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .transition(.opacity)
                 } else if reserveSpace {
                     Text(" ").font(.vz(.caption)).accessibilityHidden(true)
@@ -236,6 +252,12 @@ struct VoiceLine: View {
                 if !Task.isCancelled { withAnimation(.easeOut(duration: 0.2)) { text = found } }
             }
         }
+    }
+
+    static func compact(_ line: String) -> String {
+        guard let colon = line.range(of: ": ") else { return line }
+        let names = String(line[colon.upperBound...])
+        return names.isEmpty ? "" : "با صدای " + names
     }
 }
 
@@ -300,11 +322,10 @@ struct DownloadRing: View {
     }
 }
 
-/// Large titles on iPhone; on iPad, where content sits in a centred column, an inline title lines up better.
+/// Tab roots: a large title (on iPad the floating tab bar hides an inline one).
 struct AdaptiveLargeTitle: ViewModifier {
-    @Environment(\.horizontalSizeClass) private var sizeClass
     func body(content: Content) -> some View {
-        content.toolbarTitleDisplayMode(sizeClass == .regular ? .inline : .inlineLarge)
+        content.toolbarTitleDisplayMode(.inlineLarge)
     }
 }
 

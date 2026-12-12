@@ -33,7 +33,7 @@ private struct PlayerControls: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if player.isLive {
-                Label("پخش زنده", systemImage: "circle.fill")
+                Label("زنده", systemImage: "circle.fill")
                     .font(.caption2.bold())
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -69,6 +69,7 @@ private struct PlayerControls: View {
                     skip(forward: true)
                 }
             }
+            .environment(\.layoutDirection, .leftToRight)
 
             if !player.isLive, (player.album?.items.count ?? 0) > 1 {
                 HStack {
@@ -82,13 +83,15 @@ private struct PlayerControls: View {
                     control("forward.end.fill", label: "بخش بعدی") { player.next() }
                         .disabled(!player.hasNext)
                 }
+                .environment(\.layoutDirection, .leftToRight)
             }
         }
         .padding(.horizontal, 4)
         // Clear of the sheet's close button, which sits in the top corner.
         .padding(.top, 38)
-        // Clear of the page dots on the trailing edge.
-        .padding(.trailing, 6)
+        // Clear of the page dots on the right edge (leading in right-to-left).
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
     }
 
     private var playButton: some View {
@@ -109,11 +112,13 @@ private struct PlayerControls: View {
             .frame(width: 58, height: 58)
         }
         .buttonStyle(.plain)
+        // Double tap (pinch twice) plays and pauses.
+        .modifier(PrimaryDoubleTap())
         .accessibilityLabel(player.isPlaying ? (player.isLive ? "توقف" : "مکث") : "پخش")
         .accessibilityAddTraits(.startsMediaSession)
     }
 
-    /// The whole row follows the reading direction, as on iPhone (Apple HIG, Right to left).
+    /// Transport controls are a universal sign and are never mirrored, as on iPhone.
     private func control(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button {
             Haptics.tap()
@@ -121,7 +126,6 @@ private struct PlayerControls: View {
         } label: {
             Image(systemName: symbol)
                 .font(.body)
-                .flipsForRightToLeftLayoutDirection(true)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -137,7 +141,6 @@ private struct PlayerControls: View {
             ZStack {
                 Image(systemName: forward ? "goforward" : "gobackward")
                     .font(.system(size: 26))
-                    .flipsForRightToLeftLayoutDirection(true)
                 Text("۱۵").font(.system(size: 9, weight: .bold)).offset(y: 1)
             }
             .frame(width: 44, height: 44)
@@ -186,7 +189,7 @@ private struct PlayerOptions: View {
             }
             Section("زمان‌سنج خواب") {
                 if let until = player.sleepAt {
-                    Button("لغو (" + Format.fa(until.formatted(date: .omitted, time: .shortened)) + ")") { player.sleep(afterMinutes: nil) }
+                    Button("لغو (" + Format.clockTime(until) + ")") { player.sleep(afterMinutes: nil) }
                 } else {
                     ForEach([15, 30, 60], id: \.self) { minutes in
                         Button(Format.fa(minutes) + " دقیقه") {
@@ -202,6 +205,17 @@ private struct PlayerOptions: View {
                     nav.showPlayer = false
                 }
             }
+        }
+    }
+}
+
+/// watchOS 11's double tap, on the one control that matters most.
+private struct PrimaryDoubleTap: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(watchOS 11, *) {
+            content.handGestureShortcut(.primaryAction)
+        } else {
+            content
         }
     }
 }

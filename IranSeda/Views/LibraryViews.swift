@@ -30,7 +30,7 @@ struct LibraryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("بخش", selection: $part) {
+            Picker("نمای کتابخانه", selection: $part) {
                 ForEach(Part.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
@@ -76,6 +76,9 @@ struct LibraryView: View {
                     }
             }
             .environment(\.layoutDirection, .rightToLeft)
+            .font(.vz(.body))
+            // Tall enough that the whole form shows without a cut-off footer.
+            .presentationSizing(.page)
         }
         .confirmationDialog("تاریخچهٔ شنیدن پاک شود؟", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("پاک کردن", role: .destructive) { library.clearRecents() }
@@ -96,7 +99,9 @@ struct LibraryView: View {
                     }
                     .onMove { library.moveFavorites(from: $0, to: $1) }
                 } footer: {
-                    Text(Format.fa(library.favorites.count) + " مورد")
+                    if editMode.isEditing {
+                        Text("برای جابه‌جا کردن، دستگیرهٔ کنار هر ردیف را بکشید.")
+                    }
                 }
             }
             .listStyle(.insetGrouped)
@@ -196,7 +201,7 @@ struct LibraryView: View {
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: json),
               let detail = try? JSONDecoder().decode(PlayerDetail.self, from: data) else { return }
-        player.play(detail, at: album.firstIndex { $0.id == item.id } ?? 0)
+        player.play(detail, at: album.firstIndex { $0.id == item.id } ?? 0, source: item.source)
     }
 }
 
@@ -205,8 +210,9 @@ private struct DownloadRow: View {
     @EnvironmentObject private var player: Player
 
     var body: some View {
-        let current = player.album?.itemid == "download-" + item.album && player.track?.FileID == item.id
-        let meta = [Format.duration(ms: item.durationMs), item.bytes.map(Format.bytes) ?? ""].filter { !$0.isEmpty }.joined(separator: "، ")
+        // The same file, whether it plays from here or from its book page.
+        let current = player.track.map { DownloadStore.key(for: $0) == item.id } ?? false
+        let meta = [Format.length(seconds: (Double(item.durationMs) ?? 0) / 1000), item.bytes.map(Format.bytes) ?? ""].filter { !$0.isEmpty }.joined(separator: "، ")
         HStack(spacing: 12) {
             Artwork(link: item.image, title: "", symbol: "headphones")
                 .frame(width: 48, height: 48)
@@ -275,7 +281,7 @@ private struct HistoryRow: View {
     var body: some View {
         let done = Player.progress(for: item)
         let when = library.lastPlayed(item).map(Format.ago) ?? ""
-        let meta = [item.kind == .channel ? "رادیو" : item.subtitle, when].filter { !$0.isEmpty }.joined(separator: "، ")
+        let meta = [item.kind == .channel ? "شبکهٔ رادیویی" : item.subtitle, when].filter { !$0.isEmpty }.joined(separator: "، ")
         Group {
             if item.kind == .home {
                 NavigationLink { SavedItemDestination(item: item) } label: { content(done: done, meta: meta) }
@@ -289,7 +295,7 @@ private struct HistoryRow: View {
             }
         }
         .accessibilityValue(a11yValue(done: done, meta: meta))
-        .accessibilityHint(item.kind == .home ? "" : (player.isOn(item) && player.isPlaying ? "برای مکث بزنید" : "برای ادامهٔ پخش بزنید"))
+        .accessibilityHint(item.kind == .home ? "" : (player.isOn(item) && player.isPlaying ? "مکث می‌کند" : "پخش را از همان‌جا ادامه می‌دهد"))
         .accessibilityAddTraits(item.kind == .home ? [] : .startsMediaSession)
     }
 
@@ -372,11 +378,17 @@ struct SettingsView: View {
             }
 
             Section {
-                Button("حذف همهٔ دانلودها", role: .destructive) { confirmDownloads = true }
-                    .disabled(downloads.items.isEmpty)
-                Button("پاک کردن تاریخچهٔ شنیدن", role: .destructive) { confirmHistory = true }
-                    .disabled(library.recents.isEmpty)
-                Button("پاک کردن جای ادامهٔ پخش", role: .destructive) { confirmPositions = true }
+                // Red deep enough for 4.5:1 text (system red is about 3.6:1 on white).
+                Group {
+                    Button("حذف همهٔ دانلودها", role: .destructive) { confirmDownloads = true }
+                        .disabled(downloads.items.isEmpty)
+                    Button("پاک کردن تاریخچهٔ شنیدن", role: .destructive) { confirmHistory = true }
+                        .disabled(library.recents.isEmpty)
+                    Button("پاک کردن جای توقف کتاب‌ها", role: .destructive) { confirmPositions = true }
+                }
+                .foregroundStyle(Theme.live)
+            } header: {
+                Text("پاک کردن داده‌ها")
             } footer: {
                 Text("علاقه‌مندی‌ها، تاریخچه و جای ادامهٔ پخش از راه iCloud میان آیفون، آی‌پد و اپل واچ شما همگام می‌شوند. دانلودها فقط روی همین دستگاه‌اند.")
             }
@@ -390,7 +402,7 @@ struct SettingsView: View {
             } header: {
                 Text("درباره")
             } footer: {
-                Text("این برنامه (Seda+) غیررسمی و متن‌باز است. صدا و تصویرها از سرویس عمومی ایران‌صدا می‌آیند و از آنِ صاحبانشان‌اند.")
+                Text("این برنامه (Seda+) غیررسمی و متن‌باز است. صداها و تصویرها از سرویس عمومی ایران‌صدا می‌آیند و از آنِ صاحبانشان‌اند.")
             }
         }
         .readableWidth()
@@ -405,7 +417,7 @@ struct SettingsView: View {
             Button("پاک کردن", role: .destructive) { library.clearRecents() }
             Button("انصراف", role: .cancel) {}
         }
-        .confirmationDialog("جای ادامهٔ پخش پاک شود؟ کتاب‌ها و برنامه‌ها از اول پخش می‌شوند.", isPresented: $confirmPositions, titleVisibility: .visible) {
+        .confirmationDialog("همهٔ کتاب‌ها و برنامه‌ها از اول پخش شوند؟", isPresented: $confirmPositions, titleVisibility: .visible) {
             Button("پاک کردن", role: .destructive) {
                 Player.clearResumePositions()
                 Haptics.success()

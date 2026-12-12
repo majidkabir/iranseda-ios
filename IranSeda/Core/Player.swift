@@ -22,6 +22,9 @@ final class Player: ObservableObject {
     @Published private(set) var rate: Float = 1
     /// True while the player is waiting for data, so the UI can show a spinner instead of "playing".
     @Published private(set) var isBuffering = false
+    /// Live radio: the programme on air now, kept current from the station's schedule.
+    @Published private(set) var liveTitle: String?
+    private var liveTask: Task<Void, Never>?
     /// Set when a file or stream cannot be played; the UI shows it once.
     @Published var failure: String?
 
@@ -48,7 +51,10 @@ final class Player: ObservableObject {
         return album.items[index]
     }
     var isLive: Bool { album?.isLive ?? false }
-    var title: String { track.map { $0.name.isEmpty ? (album?.displayTitle ?? "") : $0.name } ?? "" }
+    var title: String {
+        if isLive, let liveTitle, !liveTitle.isEmpty { return liveTitle }
+        return track.map { $0.name.isEmpty ? (album?.displayTitle ?? "") : $0.name } ?? ""
+    }
     var subtitle: String {
         guard let album else { return "" }
         return album.displayTitle == title ? album.chTitle : album.displayTitle
@@ -125,6 +131,7 @@ final class Player: ObservableObject {
         loadArtwork(detail.cover)
         if let source { Library.shared.addRecent(source) }
         start(index: first)
+        followLiveSchedule()
     }
 
     private func start(index newIndex: Int) {
@@ -224,6 +231,8 @@ final class Player: ObservableObject {
         itemObservation = nil
         album = nil
         source = nil
+        liveTask?.cancel()
+        liveTitle = nil
         sleep(afterMinutes: nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
@@ -491,6 +500,33 @@ final class Player: ObservableObject {
         }
     }
     #endif
+
+    /// While a station plays, the title follows its schedule, so the lock screen, CarPlay and the
+    /// watch show what is on air now, not what was on when play was pressed.
+    private func followLiveSchedule() {
+        liveTask?.cancel()
+        liveTitle = nil
+        guard isLive, let source, source.kind == .channel, !Demo.isOn else { return }
+        let id = source.ref
+        liveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let list = try? await API.get(RadioList.self, API.radioPath),
+                      let channel = list.channels.first(where: { $0.id == id }),
+                      let tab = channel.tabs.first(where: { $0.type == "2" && !$0.feedAddress.isEmpty }),
+                      let schedule = try? await API.get(Schedule.self, tab.feedAddress) else { return }
+                let records = schedule.EPGRecords
+                let now = Date().timeIntervalSince1970 * 1000
+                let i = records.lastIndex { (Double($0.start) ?? .infinity) <= now }
+                if let i, let self, !Task.isCancelled {
+                    self.liveTitle = Format.dropLiveTag(records[i].programname)
+                    self.updateNowPlaying()
+                }
+                let next = i.flatMap { records.indices.contains($0 + 1) ? Double(records[$0 + 1].start) : nil }
+                let wait = next.map { $0 / 1000 - Date().timeIntervalSince1970 + 5 } ?? 900
+                try? await Task.sleep(for: .seconds(min(max(wait, 30), 3600)))
+            }
+        }
+    }
 
     /// The cover for the lock screen, Control Center, CarPlay and the watch's own Now Playing.
     private func loadArtwork(_ link: String) {

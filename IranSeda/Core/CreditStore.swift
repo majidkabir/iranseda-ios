@@ -13,7 +13,8 @@ struct Credits: Codable {
         let names = voice.components(separatedBy: "،").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard names.count > 1 else { return voiceLabel + ": " + voice }
         let label = voiceLabel == "راوی" ? "راویان" : voiceLabel
-        return label + ": " + names[0] + " و " + Format.fa(names.count - 1) + " نفر دیگر"
+        let others = names.count == 2 ? "یک نفر دیگر" : Format.fa(names.count - 1) + " نفر دیگر"
+        return label + ": " + names[0] + " و " + others
     }
 }
 

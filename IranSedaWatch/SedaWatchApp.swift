@@ -118,7 +118,7 @@ struct WatchHome: View {
                     MenuLabel(title: "رادیو", symbol: "dot.radiowaves.left.and.right", color: .red)
                 }
                 NavigationLink { HubsScreen() } label: {
-                    MenuLabel(title: "کتاب‌ها و پادکست‌ها", symbol: "books.vertical.fill", color: .purple)
+                    MenuLabel(title: "کتاب و پادکست", symbol: "books.vertical.fill", color: .purple)
                 }
                 NavigationLink { SearchScreen() } label: {
                     MenuLabel(title: "جست‌وجو", symbol: "magnifyingglass", color: .blue)

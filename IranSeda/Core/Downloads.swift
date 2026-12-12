@@ -11,6 +11,8 @@ struct DownloadedItem: Codable, Identifiable {
     var fileName: String
     var durationMs: String
     var bytes: Int64?
+    /// The book or programme it came from, so playing a download keeps its page and heart.
+    var source: SavedItem? = nil
 }
 
 @MainActor
@@ -74,11 +76,11 @@ final class DownloadStore: ObservableObject {
 
     func fileURL(for item: DownloadedItem) -> URL { folder.appendingPathComponent(item.fileName) }
 
-    func downloadAll(of album: PlayerDetail) {
-        for track in album.items where canDownload(track) { download(track, from: album) }
+    func downloadAll(of album: PlayerDetail, source: SavedItem? = nil) {
+        for track in album.items where canDownload(track) { download(track, from: album, source: source) }
     }
 
-    func download(_ track: Track, from album: PlayerDetail) {
+    func download(_ track: Track, from album: PlayerDetail, source: SavedItem? = nil) {
         let key = Self.key(for: track)
         guard progress[key] == nil, !isDownloaded(track), !Demo.isOn,
               let option = track.download.first(where: { !$0.downloadUrl.isEmpty }),
@@ -93,7 +95,8 @@ final class DownloadStore: ObservableObject {
             image: album.cover,
             fileName: name,
             durationMs: track.duration,
-            bytes: nil)
+            bytes: nil,
+            source: source)
 
         progress[key] = 0
         active[key] = entry

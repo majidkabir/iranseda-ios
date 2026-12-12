@@ -5,6 +5,8 @@ import SwiftUI
 struct MiniPlayer: View {
     enum Style { case accessory, floating }
     let style: Style
+    /// Shrunk beside the minimised tab bar (iOS 26): title and play only.
+    var compact = false
     let open: () -> Void
     @EnvironmentObject private var player: Player
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -20,10 +22,11 @@ struct MiniPlayer: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(Format.dropLiveTag(player.title))
                             .font(.vz(.subheadline, .semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         // At the largest sizes there is room for the title only.
-                        if player.isLive {
+                        if compact {
+                            EmptyView()
+                        } else if player.isLive {
                             LiveBadge(compact: true)
                         } else if !typeSize.isAccessibilitySize {
                             Text(player.subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
@@ -35,7 +38,7 @@ struct MiniPlayer: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("پخش‌کننده: \(Format.dropLiveTag(player.title))")
-            .accessibilityHint("برای باز کردن پخش‌کننده بزنید")
+            .accessibilityHint("پخش‌کننده را باز می‌کند")
             .accessibilityAction(named: "۱۵ ثانیه عقب") { player.skip(-15) }
             .accessibilityShowsLargeContentViewer {
                 Label(Format.dropLiveTag(player.title), systemImage: player.isLive ? "dot.radiowaves.left.and.right" : "headphones")
@@ -65,7 +68,7 @@ struct MiniPlayer: View {
                       systemImage: player.isPlaying ? (player.isLive ? "stop.fill" : "pause.fill") : "play.fill")
             }
 
-            if !player.isLive {
+            if !player.isLive && !compact {
                 Button {
                     Haptics.tap()
                     player.skip(15)
@@ -108,9 +111,8 @@ struct MiniPlayer: View {
     }
 }
 
-/// A skip arrow with Persian "۱۵". The whole transport row follows the reading direction
-/// (Apple HIG, Right to left: icons that show forward or backward motion flip), so "forward"
-/// sits on the left and its arrow turns to the left, like "next" beside it. The number is not mirrored.
+/// A skip arrow with Persian "۱۵". Clockwise is forward, as on the lock screen, Control Center,
+/// CarPlay and AirPods: transport controls are a universal sign and are never mirrored.
 struct SkipGlyph: View {
     let forward: Bool
     var size: CGFloat = 34
@@ -118,8 +120,7 @@ struct SkipGlyph: View {
         ZStack {
             Image(systemName: forward ? "goforward" : "gobackward")
                 .font(.system(size: size, weight: .regular))
-                .flipsForRightToLeftLayoutDirection(true)
-            Text("۱۵").font(.system(size: size * 0.33, weight: .bold)).offset(y: size * 0.03)
+            Text("۱۵").font(.custom("Vazirmatn-Bold", fixedSize: size * 0.34)).offset(y: size * 0.02)
         }
         .accessibilityHidden(true)
     }
@@ -173,13 +174,18 @@ struct NowPlayingView: View {
     @ScaledMetric(relativeTo: .title2) private var skipSize: CGFloat = 34
     @ScaledMetric(relativeTo: .title3) private var optionSize: CGFloat = 22
 
+    /// iPad: a bigger canvas gets bigger controls.
+    private var regularScale: CGFloat { sizeClass == .regular ? 1.3 : 1 }
+    private var playDiameter: CGFloat { min(playSize * regularScale, 120) }
+    private var skipGlyphSize: CGFloat { min(skipSize * regularScale, 56) }
+
     private let sleepOptions = [15, 30, 45, 60]
 
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
                 // iPad (and big landscape phones): artwork beside the controls.
-                let wide = geo.size.width >= 700 && !typeSize.isAccessibilitySize
+                let wide = geo.size.width >= 700 && geo.size.width > geo.size.height && !typeSize.isAccessibilitySize
                 Group {
                     if wide {
                         HStack(spacing: 48) {
@@ -190,7 +196,7 @@ struct NowPlayingView: View {
                                 controls
                                 Spacer()
                             }
-                            .frame(maxWidth: 440)
+                            .frame(maxWidth: 520)
                         }
                         .padding(.horizontal, 48)
                     } else if typeSize.isAccessibilitySize {
@@ -204,7 +210,8 @@ struct NowPlayingView: View {
                             .padding(.vertical, 12)
                         }
                     } else {
-                        let side = min(geo.size.width - 48, geo.size.height * 0.45, 360)
+                        let side = sizeClass == .regular ? min(geo.size.width - 96, geo.size.height * 0.45, 560)
+                                                         : min(geo.size.width - 48, geo.size.height * 0.45, 360)
                         VStack(spacing: 0) {
                             Spacer(minLength: 8).frame(maxHeight: 24)
                             artwork(max: side)
@@ -314,7 +321,7 @@ struct NowPlayingView: View {
             }
             .buttonStyle(.plain)
             .disabled(player.source == nil)
-            .accessibilityHint(player.source == nil ? "" : "برای رفتن به صفحهٔ آن بزنید")
+            .accessibilityHint(player.source == nil ? "" : "صفحهٔ آن را باز می‌کند")
 
             if let source = player.source {
                 FavoriteButton(item: source)
@@ -370,9 +377,8 @@ struct NowPlayingView: View {
     }
 
     private var transport: some View {
-        // The row follows the reading direction (Apple HIG, Right to left): "previous" and "back 15"
-        // sit on the right and point right; "forward 15" and "next" on the left and point left.
-        // Play keeps its universal shape. The numbers stay Persian.
+        // Media transport is a universal sign: the row reads ⏮ ↺۱۵ ⏯ ↻۱۵ ⏭ in every language,
+        // matching the lock screen, Control Center, CarPlay and AirPods. The numbers stay Persian.
         HStack(spacing: 0) {
             if !player.isLive {
                 control("backward.end.fill", label: "بخش قبلی", size: .title2, enabled: player.hasPrevious) { player.previous() }
@@ -388,12 +394,12 @@ struct NowPlayingView: View {
                         ProgressView().tint(Color(.systemBackground))
                     } else {
                         Image(systemName: player.isPlaying ? (player.isLive ? "stop.fill" : "pause.fill") : "play.fill")
-                            .font(.system(size: min(playSize, 104) * 0.4, weight: .bold))
+                            .font(.system(size: playDiameter * 0.4, weight: .bold))
                             .foregroundStyle(Color(.systemBackground))
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .frame(width: min(playSize, 104), height: min(playSize, 104))
+                .frame(width: playDiameter, height: playDiameter)
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.plain)
@@ -405,6 +411,7 @@ struct NowPlayingView: View {
             }
         }
         .buttonStyle(.plain)
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     private func skipControl(forward: Bool) -> some View {
@@ -412,7 +419,7 @@ struct NowPlayingView: View {
             Haptics.tap()
             player.skip(forward ? 15 : -15)
         } label: {
-            SkipGlyph(forward: forward, size: min(skipSize, 48))
+            SkipGlyph(forward: forward, size: skipGlyphSize)
                 .frame(maxWidth: .infinity, minHeight: 60)
             .contentShape(Rectangle())
         }
@@ -425,8 +432,7 @@ struct NowPlayingView: View {
             action()
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: min(skipSize, 48) * 0.78))
-                .flipsForRightToLeftLayoutDirection(true)
+                .font(.system(size: skipGlyphSize * 0.78))
                 .frame(maxWidth: .infinity, minHeight: 60)
                 .contentShape(Rectangle())
         }
@@ -435,8 +441,12 @@ struct NowPlayingView: View {
         .accessibilityLabel(label)
     }
 
+    /// Four options in a row; at the largest text sizes, two rows of two.
     private var options: some View {
-        HStack(spacing: 0) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(GridLayoutTwoColumns())
+            : AnyLayout(HStackLayout(spacing: 0))
+        return layout {
             if !player.isLive {
                 Menu {
                     Picker("سرعت پخش", selection: Binding(get: { player.rate }, set: { player.setRate($0) })) {
@@ -467,15 +477,16 @@ struct NowPlayingView: View {
                 SleepOption(option: option)
             }
             .accessibilityLabel("زمان‌سنج خواب")
-            .accessibilityValue(player.sleepAt.map { "تا " + Format.fa($0.formatted(date: .omitted, time: .shortened)) } ?? (player.sleepAtEndOfTrack ? "تا پایان همین بخش" : "خاموش"))
+            .accessibilityValue(player.sleepAt.map { "تا " + Format.clockTime($0) } ?? (player.sleepAtEndOfTrack ? "تا پایان همین بخش" : "خاموش"))
 
             VStack(spacing: 4) {
                 RoutePicker().frame(width: min(routeSize, 34), height: min(routeSize, 34)).frame(minHeight: 28)
-                Text("پخش روی").font(.vz(.footnote)).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
+                Text("خروجی صدا").font(.vz(.footnote)).foregroundStyle(.primary.opacity(0.7))
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity, minHeight: 52)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("پخش روی بلندگو یا دستگاه دیگر")
+            .accessibilityLabel("خروجی صدا")
 
             if (player.album?.items.count ?? 0) > 1 {
                 Button { showQueue = true } label: {
@@ -500,7 +511,7 @@ struct NowPlayingView: View {
             }
             if let track = player.track, let album = player.album, !player.isLive,
                downloads.canDownload(track), !downloads.isDownloaded(track), downloads.fraction(for: track) == nil {
-                Button { downloads.download(track, from: album) } label: {
+                Button { downloads.download(track, from: album, source: player.source) } label: {
                     Label("دانلود همین بخش", systemImage: "arrow.down.circle")
                 }
             }
@@ -538,11 +549,12 @@ struct NowPlayingView: View {
                 if let symbol {
                     Image(systemName: symbol).font(.system(size: min(optionSize, 34)))
                 } else {
-                    Text(text ?? "").font(.system(size: min(optionSize, 34) * 0.86, weight: .semibold).monospacedDigit())
+                    Text(text ?? "").font(.custom("Vazirmatn-SemiBold", size: min(optionSize, 34) * 0.86, relativeTo: .title3))
                 }
             }
             .frame(minHeight: 28)
-            Text(caption).font(.vz(.footnote)).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
+            Text(caption).font(.vz(sizeClass == .regular ? .subheadline : .footnote)).foregroundStyle(.primary.opacity(0.7))
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, minHeight: 52)
         .contentShape(Rectangle())
@@ -568,7 +580,7 @@ private struct SleepOption<Option: View>: View {
         } else if player.sleepAtEndOfTrack {
             option("moon.fill", nil, "پایان بخش")
         } else {
-            option("moon", nil, "زمان‌سنج")
+            option("moon", nil, "زمان‌سنج خواب")
         }
     }
 }
@@ -768,5 +780,33 @@ private struct DriftingGirih: View {
         .opacity(0.6)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Two equal columns, rows as needed: the player's options at accessibility text sizes.
+struct GridLayoutTwoColumns: Layout {
+    var spacing: CGFloat = 12
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 320
+        let column = (width - spacing) / 2
+        var height: CGFloat = 0
+        for row in stride(from: 0, to: subviews.count, by: 2) {
+            let h = subviews[row..<min(row + 2, subviews.count)].map { $0.sizeThatFits(ProposedViewSize(width: column, height: nil)).height }.max() ?? 0
+            height += h + (row > 0 ? spacing : 0)
+        }
+        return CGSize(width: width, height: height)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let column = (bounds.width - spacing) / 2
+        var y = bounds.minY
+        for row in stride(from: 0, to: subviews.count, by: 2) {
+            let pair = subviews[row..<min(row + 2, subviews.count)]
+            let h = pair.map { $0.sizeThatFits(ProposedViewSize(width: column, height: nil)).height }.max() ?? 0
+            for (i, view) in pair.enumerated() {
+                view.place(at: CGPoint(x: bounds.minX + CGFloat(i) * (column + spacing), y: y), anchor: .topLeading,
+                           proposal: ProposedViewSize(width: column, height: h))
+            }
+            y += h + spacing
+        }
     }
 }

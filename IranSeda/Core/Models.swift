@@ -431,7 +431,15 @@ enum Format {
         guard let v = Double(epochMs), v > 0 else { return "" }
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
-        f.timeZone = TimeZone(identifier: "Asia/Tehran")
+        // In the listener's own time zone: for someone abroad, Tehran times would read wrong.
+        f.timeZone = .current
         return fa(f.string(from: Date(timeIntervalSince1970: v / 1000)))
+    }
+
+    /// A clock time as "۲۲:۳۰" (24-hour, Persian digits), never "10:30 PM".
+    static func clockTime(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return fa(f.string(from: date))
     }
 }

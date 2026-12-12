@@ -122,7 +122,7 @@ struct DetailView: View {
                 } else if !downloadable.isEmpty {
                     Button {
                         Haptics.tap()
-                        downloads.downloadAll(of: detail)
+                        downloads.downloadAll(of: detail, source: saved)
                     } label: {
                         Label(downloadable.count == detail.items.count ? "دانلود همه" : "دانلود " + Format.fa(downloadable.count) + " بخش",
                               systemImage: "arrow.down.circle")
@@ -135,10 +135,19 @@ struct DetailView: View {
             }
             if let resumeAt, !finished, !on, detail.items.indices.contains(resumeAt) {
                 let track = detail.items[resumeAt]
-                Text("از «" + (track.name.isEmpty ? Format.fa(resumeAt + 1) : track.name) + "»" + remaining(track))
-                    .font(.vz(.footnote))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 10) {
+                    Text("از «" + (track.name.isEmpty ? Format.fa(resumeAt + 1) : track.name) + "»" + remaining(track))
+                        .font(.vz(.footnote))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    // Starting over, in plain sight rather than only in a long-press menu.
+                    Button("از ابتدا") {
+                        Haptics.tap()
+                        player.play(detail, at: start, source: saved)
+                    }
+                    .font(.vz(.footnote, .semibold))
+                    .buttonStyle(.borderless)
+                }
             }
         }
     }
@@ -185,12 +194,12 @@ private struct TrackRow: View {
                             .lineLimit(2)
                         if total > 0, let heard {
                             // Started earlier: what is left, with the thin bar every list uses.
-                            Text(Format.clock(max(total - heard, 0)) + " مانده")
+                            Text(Format.length(seconds: max(total - heard, 0)) + " مانده")
                                 .font(.vz(.caption).monospacedDigit())
                                 .foregroundStyle(.secondary)
                             RowProgress(value: heard / total)
                         } else {
-                            Text(Format.duration(ms: track.duration))
+                            Text(Format.length(seconds: (Double(track.duration) ?? 0) / 1000))
                                 .font(.vz(.caption).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
@@ -207,6 +216,18 @@ private struct TrackRow: View {
             downloadControl
         }
         .frame(minHeight: 48)
+        .contextMenu {
+            Button {
+                if isCurrent { player.toggle() } else { player.play(detail, at: index, source: source) }
+            } label: {
+                Label(isCurrent && player.isPlaying ? "مکث" : "پخش", systemImage: isCurrent && player.isPlaying ? "pause" : "play")
+            }
+            if downloads.canDownload(track), !downloads.isDownloaded(track), downloads.fraction(for: track) == nil {
+                Button { downloads.download(track, from: detail, source: source) } label: {
+                    Label("دانلود این بخش", systemImage: "arrow.down.circle")
+                }
+            }
+        }
     }
 
     private func a11yValue(total: Double, heard: Double?) -> String {
@@ -226,7 +247,7 @@ private struct TrackRow: View {
         } else if downloads.canDownload(track) {
             Button {
                 Haptics.tap()
-                downloads.download(track, from: detail)
+                downloads.download(track, from: detail, source: source)
             } label: {
                 Image(systemName: "arrow.down.circle").font(.vz(.title3)).frame(width: 44, height: 44)
             }
@@ -259,6 +280,7 @@ struct HomeInfoView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 18))
                             .shadow(color: .black.opacity(0.18), radius: 14, y: 8)
                         Text(name).font(.display(.title2)).multilineTextAlignment(.center)
+                            .accessibilityAddTraits(.isHeader)
                         if !info.radioName.isEmpty {
                             Text(info.radioName).font(.vz(.subheadline)).foregroundStyle(.secondary)
                         }
@@ -342,16 +364,27 @@ private struct LatestEpisodes: View {
                     let saved = SavedItem(kind: first.play ? .play : .detail, url: first.link, title: first.title, subtitle: seriesName, image: "")
                     try await Playback.play(link: first.link, source: saved)
                 } label: {
-                    Label("پخش «" + first.title + "»", systemImage: "play.fill")
+                    // Says what it does; which episode is named in the line under it.
+                    Label(tab.type == "1" ? "پخش تازه‌ترین قسمت" : "شروع شنیدن", systemImage: "play.fill")
                         .labelStyle(.titleAndIcon)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(ProminentButtonStyle())
+                .accessibilityValue(first.title)
                 .accessibilityAddTraits(.startsMediaSession)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                Text(first.title)
+                    .font(.vz(.footnote))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 0, trailing: 0))
+                    .accessibilityHidden(true)
             }
             .listSectionSpacing(.compact)
         }
@@ -521,7 +554,9 @@ private struct HeroBlock<Actions: View>: View {
                 }
             }
             actions()
-            let about = [detail.abstract, detail.desc].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            let full = [detail.abstract, detail.desc].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            // Collapsed, paragraphs run on so four lines say more; expanded, they get their breaks back.
+            let about = expanded ? full : full.replacingOccurrences(of: "\n\n", with: " ").replacingOccurrences(of: "\n", with: " ")
             if !about.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(about)

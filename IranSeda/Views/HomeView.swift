@@ -4,6 +4,7 @@ import SwiftUI
 /// "Continue listening" comes from the device itself, so it is there even with no connection.
 struct HomeView: View {
     @EnvironmentObject private var library: Library
+    @EnvironmentObject private var nav: AppNav
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var openItem: SavedItem?
@@ -44,7 +45,7 @@ struct HomeView: View {
 
                 if !national.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "رادیو زنده", more: "همه") { RadioView() }
+                        SectionHeader(title: "رادیو زنده", more: "همه", action: { nav.tab = .radio }) { EmptyView() }
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 16) {
                                 ForEach(national) { channel in
@@ -104,9 +105,13 @@ struct HomeView: View {
 struct HubGrid: View {
     let hubs: [Hub]
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: sizeClass == .regular ? 220 : 150), spacing: 12)], spacing: 12) {
+        // One column at the largest text sizes, so tiles keep one height and names stay whole.
+        let columns = typeSize.isAccessibilitySize ? [GridItem(.flexible())]
+            : [GridItem(.adaptive(minimum: sizeClass == .regular ? 220 : 150), spacing: 12)]
+        LazyVGrid(columns: columns, spacing: 12) {
             ForEach(hubs) { hub in
                 NavigationLink { HubView(hub: hub) } label: { HubTile(hub: hub) }
                     .buttonStyle(.plain)
@@ -157,10 +162,12 @@ struct SavedCard: View {
     var body: some View {
         let done = Player.progress(for: item)
         let on = player.isOn(item)
-        // The card opens the book; the play disc on it plays, as in Apple Podcasts' Up Next.
+        // The picture goes on listening (the shelf's job); the title below opens the book.
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .bottomLeading) {
-                Button(action: openPage) {
+                AsyncButton {
+                    if item.kind == .home { openPage() } else { try await play(on: on) }
+                } label: {
                     Artwork(link: item.image, title: "", symbol: item.kind == .home ? "rectangle.stack.fill" : "headphones")
                         .frame(width: size, height: size)
                         .overlay {
@@ -220,7 +227,7 @@ struct SavedCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title)
         .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : caption)
-        .accessibilityHint(item.kind == .home ? "برای باز کردن صفحه بزنید" : (on && player.isPlaying ? "برای مکث بزنید" : "برای ادامهٔ پخش بزنید"))
+        .accessibilityHint(item.kind == .home ? "صفحه را باز می‌کند" : (on && player.isPlaying ? "مکث می‌کند" : "پخش را از همان‌جا ادامه می‌دهد"))
         .accessibilityAddTraits(item.kind == .home ? .isButton : [.isButton, .startsMediaSession])
         .accessibilityAction {
             if item.kind == .home { openPage() } else { Task { try? await play(on: on) } }
@@ -230,7 +237,6 @@ struct SavedCard: View {
     }
 
     private func play(on: Bool) async throws {
-        Haptics.tap()
         if on { player.toggle() } else { try await Playback.play(saved: item) }
     }
 
@@ -265,7 +271,15 @@ private struct StationBubble: View {
                         OnAirRing(active: on, playing: on && player.isPlaying)
                     }
                     .overlay(alignment: .bottomTrailing) {
-                        if on {
+                        // A play badge on every station says "tap plays"; it turns into the waveform when on.
+                        if !on {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 22, height: 22)
+                                .background(Color(.systemBackground), in: Circle())
+                                .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 1))
+                        } else {
                             Image(systemName: player.isPlaying ? "waveform" : "play.fill")
                                 .font(.vz(.caption2, .bold))
                                 .waving(player.isPlaying)
@@ -294,7 +308,7 @@ private struct StationBubble: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(channel.title)
         .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : "")
-        .accessibilityHint(on ? "برای توقف بزنید" : "برای پخش زنده بزنید")
+        .accessibilityHint(on ? "پخش را متوقف می‌کند" : "پخش زنده را شروع می‌کند")
         .accessibilityAddTraits(.startsMediaSession)
         .accessibilityAction(named: "صفحهٔ شبکه", openPage)
     }
@@ -327,6 +341,7 @@ struct OnAirRing: View {
 
 struct HubTile: View {
     let hub: Hub
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: 12) {
@@ -342,10 +357,11 @@ struct HubTile: View {
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
+            // One line at normal sizes, so every tile in a row keeps one height.
             Text(hub.title)
                 .font(.vz(.body, .semibold))
-                .lineLimit(2)
-                .minimumScaleFactor(0.85)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                .minimumScaleFactor(0.75)
             Spacer(minLength: 0)
         }
         .padding(12)
@@ -692,7 +708,7 @@ private struct BoxRow: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 4) {
                 Text(box.title).font(.vz(.body, .medium)).lineLimit(2)
-                let meta = [box.subtitle, Format.duration(ms: box.duration)].filter { !$0.isEmpty }.joined(separator: "، ")
+                let meta = [box.subtitle, Format.length(seconds: (Double(box.duration) ?? 0) / 1000)].filter { !$0.isEmpty }.joined(separator: "، ")
                 if !meta.isEmpty {
                     Text(meta).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
                 }

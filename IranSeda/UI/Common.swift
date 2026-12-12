@@ -48,6 +48,12 @@ enum Theme {
     /// "Live" red that stays readable on white (systemRed is too light for small text there).
     /// Fill for primary buttons: dark enough for white text in both modes (5:1 or better).
     static let accentFill = Color(red: 0.043, green: 0.478, blue: 0.341)
+    /// Button text in the app's Persian face (system face on the watch, which does not bundle it).
+    #if os(iOS)
+    static let buttonFont = Font.custom("Vazirmatn-SemiBold", size: 17, relativeTo: .headline)
+    #else
+    static let buttonFont = Font.headline
+    #endif
 
     #if os(iOS)
     static let live = Color(UIColor { $0.userInterfaceStyle == .dark ? .systemRed : UIColor(red: 0.84, green: 0.0, blue: 0.08, alpha: 1) })
@@ -246,7 +252,8 @@ extension Hub {
         case "1024": return "person.wave.2.fill"
         case "1025": return "moon.stars.fill"
         case "1029": return "clock.arrow.circlepath"
-        default: return nil
+        // A station's own collection (رادیو جوان، رادیو تهران): shown as radio, in radio crimson.
+        default: return title.contains("رادیو") ? "dot.radiowaves.left.and.right" : nil
         }
     }
 }
@@ -329,12 +336,15 @@ struct ProminentButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline)
+            .font(Theme.buttonFont)
             .foregroundStyle(.white)
             .padding(.horizontal, 18)
             .frame(minHeight: 50)
-            .background(Theme.accentFill.opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4), in: Capsule())
+            .background(Theme.accentFill.opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.4), in: Capsule())
             .contentShape(Capsule())
+            // A physical press, like system buttons.
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.spring(duration: 0.2), value: configuration.isPressed)
     }
 }
 
@@ -342,7 +352,9 @@ struct ProminentButtonStyle: ButtonStyle {
 struct SoftButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline)
+            .font(Theme.buttonFont)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.spring(duration: 0.2), value: configuration.isPressed)
             .foregroundStyle(.primary)
             .padding(.horizontal, 18)
             .frame(minHeight: 50)
