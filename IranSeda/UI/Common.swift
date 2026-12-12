@@ -18,12 +18,39 @@ enum Theme {
         (Color(red: 0.25, green: 0.62, blue: 0.70), Color(red: 0.08, green: 0.30, blue: 0.42)),
     ]
 
-    /// A stable gradient per title, used when an item has no picture.
-    static func gradient(for text: String) -> LinearGradient {
-        let hash = text.unicodeScalars.reduce(UInt32(2166136261)) { ($0 ^ $1.value) &* 16777619 }
-        let pair = palette[Int((hash >> 8) % UInt32(palette.count))]
+    /// One colour per kind of content, so placeholders say what they are: radio crimson,
+    /// books purple, podcasts blue, music teal, children orange, series indigo.
+    private static func kindColors(_ symbol: String) -> (Color, Color)? {
+        switch symbol {
+        case "dot.radiowaves.left.and.right": return (Color(red: 0.78, green: 0.22, blue: 0.36), Color(red: 0.45, green: 0.09, blue: 0.22))
+        case "headphones", "book.fill", "book.closed.fill": return (Color(red: 0.47, green: 0.33, blue: 0.82), Color(red: 0.25, green: 0.15, blue: 0.52))
+        case "mic.fill": return (Color(red: 0.20, green: 0.45, blue: 0.86), Color(red: 0.09, green: 0.22, blue: 0.53))
+        case "music.note": return (Color(red: 0.14, green: 0.58, blue: 0.64), Color(red: 0.05, green: 0.30, blue: 0.38))
+        case "teddybear.fill": return (Color(red: 0.90, green: 0.50, blue: 0.20), Color(red: 0.62, green: 0.24, blue: 0.10))
+        case "square.stack.fill": return (Color(red: 0.30, green: 0.35, blue: 0.75), Color(red: 0.14, green: 0.16, blue: 0.45))
+        default: return nil
+        }
+    }
+
+    /// A stable gradient for an item with no picture: by kind when known, else by title.
+    static func gradient(for text: String, symbol: String = "") -> LinearGradient {
+        let pair = kindColors(symbol) ?? pairFor(text)
         return LinearGradient(colors: [pair.0, pair.1], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
+
+    static func tint(for text: String, symbol: String = "") -> Color { (kindColors(symbol) ?? pairFor(text)).0 }
+
+    private static func pairFor(_ text: String) -> (Color, Color) {
+        let hash = text.unicodeScalars.reduce(UInt32(2166136261)) { ($0 ^ $1.value) &* 16777619 }
+        return palette[Int((hash >> 8) % UInt32(palette.count))]
+    }
+
+    /// "Live" red that stays readable on white (systemRed is too light for small text there).
+    #if os(iOS)
+    static let live = Color(UIColor { $0.userInterfaceStyle == .dark ? .systemRed : UIColor(red: 0.84, green: 0.0, blue: 0.08, alpha: 1) })
+    #else
+    static let live = Color.red
+    #endif
 }
 
 enum Haptics {
@@ -41,6 +68,8 @@ struct Artwork: View {
     let link: String
     var title: String = ""
     var symbol: String = "waveform"
+    /// Logos: show the whole picture on a white tile instead of filling and cropping.
+    var fit = false
     @State private var loaded: UIImage?
 
     private var url: URL? { Demo.isOn ? nil : API.resolve(link) }
@@ -50,7 +79,14 @@ struct Artwork: View {
         let image = loaded ?? url.flatMap(ImageStore.cached)
         GeometryReader { geo in
             ZStack {
-                if let image {
+                if let image, fit {
+                    Color.white
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(min(geo.size.width, geo.size.height) * 0.12)
+                        .transition(.opacity)
+                } else if let image {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
@@ -58,10 +94,27 @@ struct Artwork: View {
                         .clipped()
                         .transition(.opacity)
                 } else {
-                    Theme.gradient(for: title)
-                    Image(systemName: symbol)
-                        .font(.system(size: max(12, min(geo.size.width, geo.size.height) * 0.36), weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.9))
+                    let side = min(geo.size.width, geo.size.height)
+                    Theme.gradient(for: title, symbol: symbol)
+                    if side >= 110 && !title.isEmpty {
+                        // A big tile names what it is, like a book cover.
+                        VStack(alignment: .leading, spacing: 6) {
+                            Image(systemName: symbol)
+                                .font(.system(size: side * 0.16, weight: .semibold))
+                            Spacer(minLength: 0)
+                            Text(title)
+                                .font(.system(size: max(13, side * 0.11), weight: .bold))
+                                .lineLimit(3)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .foregroundStyle(.white.opacity(0.95))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(side * 0.1)
+                    } else {
+                        Image(systemName: symbol)
+                            .font(.system(size: max(12, side * 0.36), weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
                 }
             }
         }
@@ -96,7 +149,7 @@ struct Loader<T, Content: View>: View {
                 content(value)
             } else if let failure {
                 ContentUnavailableView {
-                    Label("بارگیری نشد", systemImage: "wifi.exclamationmark")
+                    Label("باز نشد", systemImage: "wifi.exclamationmark")
                 } description: {
                     Text(failure)
                 } actions: {
@@ -121,7 +174,7 @@ struct Loader<T, Content: View>: View {
     private func run() async {
         failure = nil
         do { value = try await load() } catch is CancellationError {
-        } catch { if value == nil { failure = error.localizedDescription } }
+        } catch { if value == nil { failure = Format.message(for: error) } }
     }
 }
 
@@ -143,7 +196,7 @@ struct AsyncButton<Label: View>: View {
             Haptics.tap()
             busy = true
             Task {
-                do { try await action() } catch { failure = error.localizedDescription }
+                do { try await action() } catch { failure = Format.message(for: error) }
                 busy = false
             }
         } label: {
@@ -157,3 +210,37 @@ struct AsyncButton<Label: View>: View {
     }
 }
 
+
+extension Hub {
+    /// A symbol for the service's main collections; nil for the rest (they show their own logo).
+    var symbol: String? {
+        switch Id {
+        case "1021": return "book.fill"
+        case "1027": return "mic.fill"
+        case "1023": return "music.note"
+        case "1026": return "teddybear.fill"
+        case "1022": return "book.closed.fill"
+        case "1024": return "person.wave.2.fill"
+        case "1025": return "moon.stars.fill"
+        case "1029": return "clock.arrow.circlepath"
+        default: return nil
+        }
+    }
+}
+
+/// The one play control used in every list: a filled circle when this row is playing, a tinted one otherwise.
+struct PlayGlyph: View {
+    var playing = false
+    var active = false
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 34
+
+    var body: some View {
+        Image(systemName: active && playing ? "pause.fill" : (active ? "play.fill" : "play.fill"))
+            .font(.system(size: size * 0.38, weight: .bold))
+            .foregroundStyle(active ? Color.white : Color.accentColor)
+            .frame(width: size, height: size)
+            .background(active ? Color.accentColor : Color.accentColor.opacity(0.16), in: Circle())
+            .contentTransition(.symbolEffect(.replace))
+            .accessibilityHidden(true)
+    }
+}

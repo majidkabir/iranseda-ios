@@ -17,6 +17,8 @@ final class Player: ObservableObject {
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var sleepAt: Date?
+    /// Pause when the file that is playing ends, instead of at a set time.
+    @Published private(set) var sleepAtEndOfTrack = false
     @Published private(set) var rate: Float = 1
     /// True while the player is waiting for data, so the UI can show a spinner instead of "playing".
     @Published private(set) var isBuffering = false
@@ -242,6 +244,19 @@ final class Player: ObservableObject {
         if let track { ResumeSync.remove(resumeKey(track)) }
         lastSaved = 0
         position = 0
+        if sleepAtEndOfTrack {
+            sleepAtEndOfTrack = false
+            if hasNext {
+                // Stop at the start of the next file, so it begins there next time.
+                start(index: index + 1)
+                pause()
+                saveTrackIndex()
+            } else {
+                isPlaying = false
+                updateNowPlaying()
+            }
+            return
+        }
         if hasNext {
             start(index: index + 1)
         } else {
@@ -269,14 +284,30 @@ final class Player: ObservableObject {
 
     func sleep(afterMinutes minutes: Int?) {
         sleepTask?.cancel()
+        sleepAtEndOfTrack = false
+        av.volume = 1
         guard let minutes else { sleepAt = nil; return }
         sleepAt = Date().addingTimeInterval(Double(minutes) * 60)
         sleepTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(minutes) * 60 * 1_000_000_000)
+            let fade: Double = 8
+            try? await Task.sleep(nanoseconds: UInt64(max(Double(minutes) * 60 - fade, 0) * 1_000_000_000))
+            // Fade out over a few seconds rather than cutting off mid-sentence.
+            for step in 1...16 {
+                guard !Task.isCancelled, let self else { return }
+                self.av.volume = Float(1 - Double(step) / 16)
+                try? await Task.sleep(nanoseconds: UInt64(fade / 16 * 1_000_000_000))
+            }
             guard !Task.isCancelled, let self else { return }
             self.pause()
+            self.av.volume = 1
             self.sleepAt = nil
         }
+    }
+
+    /// Pause when this file ends.
+    func sleepAtTrackEnd() {
+        sleep(afterMinutes: nil)
+        sleepAtEndOfTrack = true
     }
 
     // MARK: Resume positions
@@ -299,6 +330,26 @@ final class Player: ObservableObject {
             let done = (Double(index) + min(position / duration, 1)) / Double(album.items.count)
             ResumeSync.set(done, forKey: Self.progressKey(source))
         }
+        saveTrackIndex()
+    }
+
+    private func saveTrackIndex() {
+        guard let source, !isLive, !Demo.isOn else { return }
+        ResumeSync.set(Double(index + 1), forKey: Self.trackKey(source))
+    }
+
+    private static func trackKey(_ item: SavedItem) -> String { "resume.track." + item.id }
+
+    /// Which file of a book you were on, if you started it.
+    static func resumeIndex(for item: SavedItem) -> Int? {
+        if Demo.isOn { return progress(for: item) == nil ? nil : 1 }
+        let v = Int(UserDefaults.standard.double(forKey: trackKey(item)))
+        return v > 0 ? v - 1 : nil
+    }
+
+    /// True when this book (or episode) is the one loaded in the player.
+    func isOn(_ item: SavedItem) -> Bool {
+        album != nil && source?.id == item.id
     }
 
     private static func progressKey(_ item: SavedItem) -> String { "resume.progress." + item.id }

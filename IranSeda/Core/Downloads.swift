@@ -20,6 +20,8 @@ final class DownloadStore: ObservableObject {
     @Published private(set) var items: [DownloadedItem] = []
     /// Fraction done (0...1) for every download in flight, by track key.
     @Published private(set) var progress: [String: Double] = [:]
+    /// What each download in flight is, for the "downloading" list.
+    @Published private(set) var active: [String: DownloadedItem] = [:]
     @Published var lastError: String?
 
     private let folder: URL
@@ -39,6 +41,12 @@ final class DownloadStore: ObservableObject {
         try? backupFolder.setResourceValues(values)
         if Demo.isOn {
             items = Demo.downloads
+            if Demo.screen == "downloads", var first = Demo.downloads.first {
+                first.id = "demo-active"
+                first.title = "فصل ششم: من، درخت"
+                active[first.id] = first
+                progress[first.id] = 0.42
+            }
         } else if let data = try? Data(contentsOf: indexFile),
                   let saved = try? JSONDecoder().decode([DownloadedItem].self, from: data) {
             items = saved
@@ -87,6 +95,7 @@ final class DownloadStore: ObservableObject {
             bytes: nil)
 
         progress[key] = 0
+        active[key] = entry
         let task = URLSession.shared.downloadTask(with: url) { [weak self] temp, response, error in
             // The temporary file disappears when this handler returns, so move it here.
             var failure: String?
@@ -128,8 +137,14 @@ final class DownloadStore: ObservableObject {
         tasks[Self.key(for: track)]?.cancel()
     }
 
+    func cancel(key: String) {
+        tasks[key]?.cancel()
+        if Demo.isOn { progress[key] = nil; active[key] = nil }
+    }
+
     private func finish(key: String, entry: DownloadedItem, bytes: Int64?, failure: String?) {
         progress[key] = nil
+        active[key] = nil
         observations[key] = nil
         tasks[key] = nil
         if let failure {

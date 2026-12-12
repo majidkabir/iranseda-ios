@@ -133,7 +133,7 @@ struct WatchHome: View {
                 }
             }
         }
-        .navigationTitle("Seda+")
+        .navigationTitle("صدا")
     }
 }
 

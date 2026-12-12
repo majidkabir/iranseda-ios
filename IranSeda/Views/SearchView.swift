@@ -3,7 +3,10 @@ import SwiftUI
 struct SearchView: View {
     @StateObject private var model = SearchModel()
     @State private var query: String
+    @AppStorage("search.recent") private var recentText = ""
     private let preview = 5
+
+    private var recent: [String] { recentText.split(separator: "\n").map(String.init) }
 
     init(initialQuery: String = "") {
         _query = State(initialValue: initialQuery)
@@ -15,9 +18,28 @@ struct SearchView: View {
         let found = model.hubs.filter { !$0.boxes.isEmpty }
         let failed = model.hubs.filter(\.failed)
         Group {
-            if trimmed.count < 2 {
+            if trimmed.count < 2 && !recent.isEmpty {
+                List {
+                    Section {
+                        ForEach(recent, id: \.self) { text in
+                            Button { query = text } label: {
+                                Label(text, systemImage: "clock.arrow.circlepath").foregroundStyle(.primary)
+                            }
+                        }
+                        .onDelete { offsets in
+                            var list = recent
+                            list.remove(atOffsets: offsets)
+                            recentText = list.joined(separator: "\n")
+                        }
+                    } header: {
+                        Text("جست‌وجوهای اخیر")
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .readableWidth()
+            } else if trimmed.count < 2 {
                 ContentUnavailableView {
-                    Label("جست‌وجو در ایران‌صدا", systemImage: "magnifyingglass")
+                    Label("جست‌وجو", systemImage: "magnifyingglass")
                 } description: {
                     Text("نام کتاب، نویسنده، راوی، برنامه یا شبکه را بنویسید.")
                 }
@@ -39,7 +61,7 @@ struct SearchView: View {
                         Section("شبکه‌های رادیویی") {
                             ForEach(stations) { channel in
                                 NavigationLink { ChannelView(channel: channel) } label: {
-                                    row(image: channel.logo, title: channel.title, subtitle: channel.name, symbol: "dot.radiowaves.left.and.right")
+                                    row(image: channel.logo, title: channel.title, subtitle: Format.dropLiveTag(channel.name), symbol: "dot.radiowaves.left.and.right", fit: true)
                                 }
                             }
                         }
@@ -77,6 +99,7 @@ struct SearchView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .readableWidth()
             }
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "کتاب، راوی، برنامه، شبکه…")
@@ -90,6 +113,16 @@ struct SearchView: View {
             try? await Task.sleep(nanoseconds: 700_000_000)
             if !Task.isCancelled { model.search(query) }
         }
+        .onChange(of: model.searched) { _, done in remember(done) }
+    }
+
+    /// Keeps the last searches that found something, newest first.
+    private func remember(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        guard t.count >= 2, !Demo.isOn else { return }
+        var list = recent.filter { $0 != t }
+        list.insert(t, at: 0)
+        recentText = list.prefix(8).joined(separator: "\n")
     }
 
     private var progressText: String {
@@ -103,9 +136,9 @@ struct SearchView: View {
     }
 
     private func row(image: String, title: String, subtitle: String, symbol: String,
-                     urlType: String = "", link: String = "") -> some View {
+                     urlType: String = "", link: String = "", fit: Bool = false) -> some View {
         HStack(spacing: 12) {
-            Artwork(link: image, title: title, symbol: symbol)
+            Artwork(link: image, title: title, symbol: symbol, fit: fit)
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 2) {

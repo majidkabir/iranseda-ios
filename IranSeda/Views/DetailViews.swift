@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// A playable item (audiobook, podcast episode, album, ...) with its tracks.
+/// A playable item (audiobook, podcast episode, album, ...) with its parts.
 struct DetailView: View {
     let url: String
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var downloads: DownloadStore
+    @EnvironmentObject private var nav: AppNav
     @State private var expanded = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         Loader(load: {
@@ -18,46 +20,21 @@ struct DetailView: View {
             let downloadable = detail.items.filter { downloads.canDownload($0) && !downloads.isDownloaded($0) }
             List {
                 Section {
-                    VStack(spacing: 14) {
+                    VStack(spacing: 16) {
                         Artwork(link: detail.cover, title: detail.displayTitle, symbol: "headphones")
-                            .frame(width: 180, height: 180)
+                            .frame(width: sizeClass == .regular ? 240 : 190, height: sizeClass == .regular ? 240 : 190)
                             .clipShape(RoundedRectangle(cornerRadius: 18))
-                            .shadow(color: .black.opacity(0.18), radius: 14, y: 8)
-                        VStack(spacing: 4) {
-                            Text(detail.displayTitle).font(.title2.bold()).multilineTextAlignment(.center)
-                            // Author, narrator, translator: each on its own small labelled line.
-                            ForEach(detail.creditLines, id: \.self) { line in
-                                Text(line)
+                            .shadow(color: .black.opacity(0.18), radius: 16, y: 10)
+                        VStack(spacing: 6) {
+                            Text(detail.displayTitle).font(.display(.title2)).multilineTextAlignment(.center)
+                            // Writer, narrator, translator: the role small and grey, the name clear.
+                            ForEach(detail.creditPairs, id: \.self) { credit in
+                                (Text(credit.role + ": ").foregroundStyle(.secondary) + Text(credit.names).foregroundStyle(.primary).fontWeight(.medium))
                                     .font(.subheadline)
-                                    .foregroundStyle(.secondary)
                                     .multilineTextAlignment(.center)
                             }
                         }
-                        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-                        row {
-                            Button {
-                                Haptics.tap()
-                                player.play(detail, source: saved)
-                            } label: {
-                                Label("پخش", systemImage: "play.fill")
-                                    .font(.headline)
-                                    .frame(maxWidth: .infinity, minHeight: 30)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(detail.items.isEmpty)
-
-                            if !downloadable.isEmpty {
-                                Button {
-                                    Haptics.tap()
-                                    downloads.downloadAll(of: detail)
-                                } label: {
-                                    Label("دانلود همه", systemImage: "arrow.down.circle")
-                                        .frame(maxWidth: .infinity, minHeight: 30)
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                        }
-                        .controlSize(.large)
+                        actions(detail: detail, saved: saved, downloadable: downloadable)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
@@ -67,20 +44,23 @@ struct DetailView: View {
                     if !about.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(about)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(expanded ? nil : 3)
+                                .font(.callout)
+                                .foregroundStyle(.primary.opacity(0.85))
+                                .lineSpacing(3)
+                                .lineLimit(expanded ? nil : 4)
                             Button(expanded ? "کمتر" : "بیشتر") { withAnimation(.snappy) { expanded.toggle() } }
-                                .font(.subheadline.weight(.medium))
+                                .font(.subheadline.weight(.semibold))
                                 .buttonStyle(.borderless)
                         }
                     }
                 }
 
-                Section(Format.fa(detail.items.count) + " فایل") {
+                Section {
                     ForEach(Array(detail.items.enumerated()), id: \.offset) { index, track in
                         TrackRow(detail: detail, index: index, track: track, source: saved)
                     }
+                } header: {
+                    Text(Format.fa(detail.items.count) + " بخش")
                 }
 
                 if !detail.related.isEmpty {
@@ -101,6 +81,7 @@ struct DetailView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .readableWidth()
             .navigationTitle(detail.displayTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -112,6 +93,73 @@ struct DetailView: View {
         } message: {
             Text(downloads.lastError ?? "")
         }
+    }
+
+    /// Play / resume / pause, plus "download all". Resuming starts at the part and second you stopped.
+    @ViewBuilder private func actions(detail: PlayerDetail, saved: SavedItem, downloadable: [Track]) -> some View {
+        let on = player.isOn(saved)
+        let resumeAt = Player.resumeIndex(for: saved).flatMap { detail.items.indices.contains($0) ? $0 : nil }
+        let finished = (Player.progress(for: saved) ?? 0) >= 0.99
+        let start = Self.firstPart(of: detail)
+        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        VStack(spacing: 8) {
+            row {
+                Button {
+                    Haptics.tap()
+                    if on {
+                        player.toggle()
+                    } else {
+                        player.play(detail, at: finished ? start : (resumeAt ?? start), source: saved)
+                        nav.showPlayer = true
+                    }
+                } label: {
+                    Label(on ? (player.isPlaying ? "توقف" : "ادامه") : (resumeAt != nil && !finished ? "ادامه" : "پخش"),
+                          systemImage: on && player.isPlaying ? "pause.fill" : "play.fill")
+                        .labelStyle(.titleAndIcon)
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(detail.items.isEmpty)
+                .contextMenu {
+                    Button { player.play(detail, at: start, source: saved); nav.showPlayer = true } label: {
+                        Label("پخش از ابتدا", systemImage: "backward.end")
+                    }
+                }
+
+                if !downloadable.isEmpty {
+                    Button {
+                        Haptics.tap()
+                        downloads.downloadAll(of: detail)
+                    } label: {
+                        Label("دانلود همه", systemImage: "arrow.down.circle")
+                            .labelStyle(.titleAndIcon)
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .controlSize(.large)
+            if let resumeAt, !finished, !on, detail.items.indices.contains(resumeAt) {
+                let track = detail.items[resumeAt]
+                Text("از «" + (track.name.isEmpty ? Format.fa(resumeAt + 1) : track.name) + "»" + remaining(track))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func remaining(_ track: Track) -> String {
+        let total = (Double(track.duration) ?? 0) / 1000
+        guard total > 0, let heard = player.resumePosition(for: track) else { return "" }
+        return " · " + Format.length(seconds: max(total - heard, 0)) + " مانده"
+    }
+
+    /// Where "play" starts: the first real part, skipping a sample clip at the top.
+    static func firstPart(of detail: PlayerDetail) -> Int {
+        if detail.items.count > 1, detail.items[0].name.contains("نمونه") { return 1 }
+        return 0
     }
 }
 
@@ -128,30 +176,24 @@ private struct TrackRow: View {
     }
 
     var body: some View {
+        let total = (Double(track.duration) ?? 0) / 1000
+        let heard = isCurrent ? nil : player.resumePosition(for: track).flatMap { $0 > 5 ? $0 : nil }
         HStack(spacing: 12) {
             Button {
                 Haptics.tap()
                 if isCurrent { player.toggle() } else { player.play(detail, at: index, source: source) }
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.footnote)
-                        .foregroundStyle(isCurrent ? Color.white : Color.accentColor)
-                        .frame(width: 32, height: 32)
-                        .background(isCurrent ? Color.accentColor : Color.accentColor.opacity(0.14), in: Circle())
-                    VStack(alignment: .leading, spacing: 2) {
+                    PlayGlyph(playing: player.isPlaying, active: isCurrent)
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(track.name.isEmpty ? detail.displayTitle : track.name)
                             .font(.body.weight(isCurrent ? .semibold : .regular))
                             .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
                             .lineLimit(2)
-                        let total = (Double(track.duration) ?? 0) / 1000
-                        if !isCurrent, total > 0, let heard = player.resumePosition(for: track), heard > 5 {
-                            // Started earlier: show what is left, with a thin bar.
+                        if total > 0, let heard {
+                            // Started earlier: what is left, with a thin bar.
                             HStack(spacing: 6) {
-                                ProgressView(value: min(heard / total, 1))
-                                    .tint(.accentColor)
-                                    .frame(width: 44)
-                                    .environment(\.layoutDirection, .leftToRight)
+                                ProgressLine(value: heard / total).frame(width: 44, height: 4)
                                 Text(Format.clock(max(total - heard, 0)) + " مانده")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
@@ -167,16 +209,24 @@ private struct TrackRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(track.name.isEmpty ? detail.displayTitle : track.name)
+            .accessibilityValue(a11yValue(total: total, heard: heard))
 
             downloadControl
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: 48)
+    }
+
+    private func a11yValue(total: Double, heard: Double?) -> String {
+        if isCurrent { return player.isPlaying ? "در حال پخش" : "متوقف" }
+        if let heard, total > 0 { return Format.spoken(max(total - heard, 0)) + " مانده" }
+        return total > 0 ? Format.spoken(total) : ""
     }
 
     @MainActor @ViewBuilder private var downloadControl: some View {
         if downloads.isDownloaded(track) {
             Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(.green)
+                .foregroundStyle(Color.accentColor)
                 .frame(width: 44, height: 44)
                 .accessibilityLabel("دانلود شده")
         } else if let fraction = downloads.fraction(for: track) {
@@ -207,59 +257,194 @@ private struct TrackRow: View {
     }
 }
 
-/// Home of a serial (audiobook series) or a radio programme: a header plus its sections.
+/// Home of a serial (audiobook series) or a radio programme: a header, the newest episodes right
+/// there, and links to everything else.
 struct HomeInfoView: View {
     let url: String
     let title: String
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         Loader(load: { try await API.get(HomeInfo.self, url) }) { info in
             let name = info.title.isEmpty ? title : info.title
             // 7 = on air now, 1 = past episodes, 6 = a feed. Comments, contests and staff are not supported.
             let tabs = info.tabs.filter { !$0.feedAddress.isEmpty && ["7", "1", "6"].contains($0.type) }
+            let episodesTab = tabs.first { $0.type == "1" } ?? tabs.first { $0.type == "6" && !Self.isAbout($0) }
+            let saved = SavedItem(kind: .home, url: url, title: name, subtitle: info.radioName, image: info.imageurl)
             List {
                 Section {
                     VStack(spacing: 12) {
                         Artwork(link: info.imageurl, title: name, symbol: "square.stack.fill")
-                            .frame(width: 150, height: 150)
+                            .frame(width: sizeClass == .regular ? 200 : 150, height: sizeClass == .regular ? 200 : 150)
                             .clipShape(RoundedRectangle(cornerRadius: 18))
                             .shadow(color: .black.opacity(0.18), radius: 14, y: 8)
-                        Text(name).font(.title2.bold()).multilineTextAlignment(.center)
+                        Text(name).font(.display(.title2)).multilineTextAlignment(.center)
                         if !info.radioName.isEmpty {
                             Text(info.radioName).font(.subheadline).foregroundStyle(.secondary)
                         }
                         if !info.abstract.isEmpty {
-                            Text(info.abstract).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            Text(info.abstract).font(.callout).foregroundStyle(.primary.opacity(0.85))
+                                .multilineTextAlignment(.center).lineLimit(4)
                         }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
                 }
-                if !tabs.isEmpty {
+
+                if let episodesTab {
+                    LatestEpisodes(tab: episodesTab)
+                }
+
+                let others = tabs.filter { $0.id != episodesTab?.id }
+                if !others.isEmpty {
                     Section {
-                        ForEach(tabs) { tab in
+                        ForEach(others) { tab in
                             NavigationLink {
                                 switch tab.type {
                                 case "7": LiveTab(url: tab.feedAddress).navigationTitle(tab.title)
                                 case "1": EpisodesView(url: tab.feedAddress, title: tab.title)
-                                default: FeedScreen(url: tab.feedAddress, title: tab.title)
+                                default: FeedScreen(url: tab.feedAddress, title: tab.title, asList: true)
                                 }
                             } label: {
-                                Label(tab.title, systemImage: tab.type == "7" ? "dot.radiowaves.left.and.right" : (tab.type == "1" ? "clock.arrow.circlepath" : "list.bullet"))
+                                Label(tab.title, systemImage: Self.symbol(tab))
                             }
                         }
                     }
                 }
             }
             .listStyle(.insetGrouped)
+            .readableWidth()
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    FavoriteButton(item: SavedItem(kind: .home, url: url, title: name, subtitle: info.radioName, image: info.imageurl))
-                }
+                ToolbarItem(placement: .topBarTrailing) { FavoriteButton(item: saved) }
             }
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    static func isAbout(_ tab: LinkTab) -> Bool {
+        ["مشخصات", "درباره", "معرفی"].contains { tab.title.contains($0) }
+    }
+
+    static func symbol(_ tab: LinkTab) -> String {
+        if tab.type == "7" { return "dot.radiowaves.left.and.right" }
+        if tab.type == "1" { return "clock.arrow.circlepath" }
+        if isAbout(tab) { return "info.circle" }
+        return "list.bullet"
+    }
+}
+
+/// The first few episodes of a series, with a link to all of them.
+private struct LatestEpisodes: View {
+    let tab: LinkTab
+    private struct Row {
+        var title: String
+        var subtitle: String
+        var urlType: String
+        var link: String
+        var play: Bool
+    }
+    @State private var rows: [Row] = []
+    @State private var total = 0
+    @State private var more = false
+    @State private var loaded = false
+
+    var body: some View {
+        Section {
+            if !loaded {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 60)
+            }
+            ForEach(Array(rows.prefix(5).enumerated()), id: \.offset) { _, row in
+                if row.play {
+                    EpisodeRow(title: row.title, subtitle: row.subtitle, link: row.link)
+                } else {
+                    NavigationLink {
+                        LinkDestination(urlType: row.urlType, url: row.link, title: row.title)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(row.title).font(.body.weight(.medium)).lineLimit(2)
+                            if !row.subtitle.isEmpty {
+                                Text(row.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                    }
+                }
+            }
+            if loaded && (rows.count > 5 || more) {
+                NavigationLink {
+                    if tab.type == "1" {
+                        EpisodesView(url: tab.feedAddress, title: tab.title)
+                    } else {
+                        FeedScreen(url: tab.feedAddress, title: tab.title, asList: true)
+                    }
+                } label: {
+                    Text("همه " + tab.title + (total > 0 ? " (" + Format.fa(total) + ")" : ""))
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+        } header: {
+            Text(tab.title)
+        }
+        .task {
+            guard !loaded else { return }
+            if tab.type == "1", let list = try? await API.get(ProgramEpisodes.self, tab.feedAddress) {
+                rows = list.episodes.map { Row(title: $0.dateTitle, subtitle: $0.timeAndLength, urlType: "9", link: $0.PlayURL, play: true) }
+                total = list.episodes.count
+            } else if let page = try? await API.get(FeedPage.self, tab.feedAddress) {
+                let boxes = page.Containers.flatMap(\.boxes).filter { !$0.URL.isEmpty }
+                rows = boxes.map { Row(title: $0.title, subtitle: $0.subtitle, urlType: $0.URLType, link: $0.URL, play: false) }
+                more = page.hasMore
+                total = page.hasMore ? 0 : boxes.count
+            }
+            loaded = true
+        }
+    }
+}
+
+/// One past episode: tap plays it; shows when it is playing and how much is left.
+private struct EpisodeRow: View {
+    let title: String
+    let subtitle: String
+    let link: String
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var nav: AppNav
+
+    var body: some View {
+        let saved = SavedItem(kind: .play, url: link, title: title, subtitle: subtitle, image: "")
+        let on = player.isOn(saved)
+        let done = Player.progress(for: saved)
+        AsyncButton {
+            if on { player.toggle() } else { try await Playback.play(link: link, source: saved) }
+        } label: {
+            HStack(spacing: 12) {
+                PlayGlyph(playing: player.isPlaying, active: on)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.body.weight(on ? .semibold : .medium))
+                        .foregroundStyle(on ? Color.accentColor : Color.primary)
+                    HStack(spacing: 6) {
+                        if let done, done < 0.99 {
+                            ProgressLine(value: done).frame(width: 40, height: 4)
+                        }
+                        if !subtitle.isEmpty {
+                            Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                if let done, done >= 0.99 {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
+                        .accessibilityLabel("شنیده‌شده")
+                }
+            }
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(link.isEmpty)
+        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : "")
     }
 }
 
@@ -273,39 +458,28 @@ struct EpisodesView: View {
             if list.episodes.isEmpty {
                 ContentUnavailableView("قسمتی پیدا نشد", systemImage: "clock.arrow.circlepath")
             } else {
+                // A line every episode shares ("خبر، موسیقی و ترافیک") is said once, above the list.
+                let shared = Set(list.episodes.map { $0.description1.trimmingCharacters(in: .whitespaces) })
+                let common = shared.count == 1 ? (shared.first ?? "") : ""
                 List {
-                    ForEach(Array(list.episodes.enumerated()), id: \.offset) { _, episode in
-                        AsyncButton {
-                            try await Playback.play(link: episode.PlayURL)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "play.fill")
-                                    .font(.footnote)
-                                    .foregroundStyle(.tint)
-                                    .frame(width: 32, height: 32)
-                                    .background(Color.accentColor.opacity(0.14), in: Circle())
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(episode.title).font(.body.weight(.medium))
-                                    let length = Format.clock((Double(episode.duration) ?? 0))
-                                    let meta = [episode.description1.trimmingCharacters(in: .whitespaces), (Double(episode.duration) ?? 0) > 0 ? length : ""]
-                                        .filter { !$0.isEmpty }.joined(separator: " · ")
-                                    if !meta.isEmpty {
-                                        Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                    Section {
+                        ForEach(Array(list.episodes.enumerated()), id: \.offset) { _, episode in
+                            let extra = common.isEmpty ? episode.description1.trimmingCharacters(in: .whitespaces) : ""
+                            EpisodeRow(title: episode.dateTitle,
+                                       subtitle: [episode.timeAndLength, extra].filter { !$0.isEmpty }.joined(separator: " · "),
+                                       link: episode.PlayURL)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(episode.PlayURL.isEmpty)
+                    } header: {
+                        if !common.isEmpty { Text(common) }
+                    } footer: {
+                        Text(Format.fa(list.episodes.count) + " قسمت")
                     }
                 }
-                .listStyle(.plain)
+                .listStyle(.insetGrouped)
+                .readableWidth()
             }
         }
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
     }
 }

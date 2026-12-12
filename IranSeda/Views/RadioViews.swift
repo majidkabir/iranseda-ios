@@ -4,6 +4,7 @@ import SwiftUI
 struct RadioView: View {
     @EnvironmentObject private var library: Library
     @State private var query = ""
+    @State private var pageFor: String?
 
     var body: some View {
         Loader(load: { try await API.get(RadioList.self, API.radioPath) }) { list in
@@ -13,18 +14,22 @@ struct RadioView: View {
             List {
                 if !favorites.isEmpty {
                     Section("شبکه‌های من") {
-                        ForEach(favorites) { StationRow(channel: $0) }
+                        ForEach(favorites) { channel in StationRow(channel: channel) { pageFor = channel.id } }
                     }
                 }
                 ForEach(grouped(shown), id: \.name) { group in
                     Section(group.name) {
-                        ForEach(group.channels) { StationRow(channel: $0) }
+                        ForEach(group.channels) { channel in StationRow(channel: channel) { pageFor = channel.id } }
                     }
                 }
             }
             .listStyle(.insetGrouped)
+            .readableWidth()
             .overlay {
                 if shown.isEmpty { ContentUnavailableView.search(text: needle) }
+            }
+            .navigationDestination(item: $pageFor) { id in
+                if let channel = list.channels.first(where: { $0.id == id }) { ChannelView(channel: channel) }
             }
         }
         .searchable(text: $query, prompt: "جست‌وجوی شبکه")
@@ -46,51 +51,68 @@ struct RadioView: View {
     }
 }
 
+/// Tap plays the station live (or pauses it when it is on); the (i) button opens its page.
 private struct StationRow: View {
     let channel: Channel
+    let openPage: () -> Void
     @EnvironmentObject private var player: Player
+    @EnvironmentObject private var library: Library
 
     var body: some View {
-        NavigationLink { ChannelView(channel: channel) } label: {
-            HStack(spacing: 12) {
-                Artwork(link: channel.logo, title: channel.title, symbol: "dot.radiowaves.left.and.right")
-                    .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(channel.title).font(.body.weight(.medium))
-                    if !channel.name.isEmpty {
-                        Text(channel.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-                if player.isOn(channel: channel.id) {
-                    // This station is on: show it, and let the same button pause and resume.
-                    Button {
-                        Haptics.tap()
-                        player.toggle()
-                    } label: {
-                        Image(systemName: player.isPlaying ? "waveform" : "play.fill")
+        let on = player.isOn(channel: channel.id)
+        HStack(spacing: 12) {
+            AsyncButton {
+                if on { player.toggle() } else { try await Playback.playLive(channel) }
+            } label: {
+                HStack(spacing: 12) {
+                    Artwork(link: channel.logo, title: channel.title, symbol: "dot.radiowaves.left.and.right", fit: true)
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 11))
+                        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.black.opacity(0.08)))
+                        .overlay(alignment: .bottomTrailing) {
+                            if on {
+                                Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                                    .foregroundStyle(.white)
+                                    .frame(width: 22, height: 22)
+                                    .background(Color.accentColor, in: Circle())
+                                    .offset(x: 5, y: 5)
+                            }
+                        }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(channel.title)
                             .font(.body.weight(.semibold))
-                            .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(Color.accentColor, in: Circle())
-                            .frame(width: 44, height: 44)
+                            .foregroundStyle(on ? Color.accentColor : Color.primary)
+                        if !channel.name.isEmpty {
+                            Text(Format.dropLiveTag(channel.name)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(player.isPlaying ? "توقف \(channel.title)" : "ادامه \(channel.title)")
-                } else {
-                    AsyncButton {
-                        try await Playback.playLive(channel)
-                    } label: {
-                        Image(systemName: "play.circle.fill")
-                            .font(.title)
-                            .symbolRenderingMode(.hierarchical)
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("پخش زنده \(channel.title)")
+                    Spacer(minLength: 0)
                 }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(channel.title)
+            .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : Format.dropLiveTag(channel.name))
+            .accessibilityHint(on ? "برای توقف بزنید" : "برای پخش زنده بزنید")
+
+            Button(action: openPage) {
+                Image(systemName: "info.circle")
+                    .font(.title3)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("صفحهٔ " + channel.title)
+        }
+        .frame(minHeight: 52)
+        .contextMenu {
+            Button(action: openPage) { Label("صفحهٔ شبکه", systemImage: "info.circle") }
+            let saved = RadioView.saved(channel)
+            let fav = library.isFavorite(saved)
+            Button { library.toggleFavorite(saved) } label: {
+                Label(fav ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها", systemImage: fav ? "heart.slash" : "heart")
             }
         }
     }
@@ -122,11 +144,12 @@ struct ChannelView: View {
         VStack(spacing: 0) {
             if tabs.count > 1 {
                 Picker("بخش", selection: Binding(get: { current?.id ?? "" }, set: { selected = $0 })) {
-                    ForEach(tabs) { tab in Text(tab.title).tag(tab.id) }
+                    ForEach(tabs) { tab in Text(tab.type == "1" ? "اکنون" : tab.title).tag(tab.id) }
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, Theme.gutter)
                 .padding(.vertical, 8)
+                .readableWidth()
             }
             if let current {
                 Group {
@@ -151,37 +174,66 @@ struct ChannelView: View {
     }
 }
 
-/// What is on air now, with a button that starts the live stream.
+/// What is on air now, what comes next, and one button for the live stream.
 struct LiveTab: View {
     let url: String
     var channel: Channel?
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var nav: AppNav
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var next: ScheduleRecord?
 
     var body: some View {
         Loader(load: { try await API.get(LiveInfo.self, url) }) { info in
+            let on = channel.map { player.isOn(channel: $0.id) } ?? false
+            let side: CGFloat = sizeClass == .regular ? 300 : 210
             ScrollView {
-                VStack(spacing: 16) {
-                    Artwork(link: info.image, title: channel?.title ?? info.name, symbol: "dot.radiowaves.left.and.right")
-                        .aspectRatio(16 / 9, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.corner))
-                    VStack(spacing: 6) {
-                        Label("روی آنتن", systemImage: "circle.fill")
-                            .font(.caption.bold())
-                            .foregroundStyle(.red)
-                            .labelStyle(.titleAndIcon)
-                        Text(info.name).font(.title2.bold())
+                VStack(spacing: 18) {
+                    ZStack {
+                        // The station's picture, large and blurred behind its sharp square copy.
+                        Artwork(link: info.image, title: channel?.title ?? info.name, symbol: "dot.radiowaves.left.and.right")
+                            .blur(radius: 30)
+                            .opacity(0.55)
+                            .clipped()
+                        Artwork(link: info.image, title: channel?.title ?? info.name, symbol: "dot.radiowaves.left.and.right")
+                            .frame(width: side, height: side)
+                            .clipShape(RoundedRectangle(cornerRadius: 20))
+                            .shadow(color: .black.opacity(0.25), radius: 18, y: 10)
+                    }
+                    .frame(height: side + 48)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.corner))
+
+                    VStack(spacing: 8) {
+                        LiveBadge()
+                        Text(Format.dropLiveTag(info.name)).font(.display(.title2)).multilineTextAlignment(.center)
                         if !info.desc2.isEmpty {
-                            Text(info.desc2).font(.subheadline).foregroundStyle(.secondary)
+                            Text(info.desc2).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }
+                        if let next {
+                            Text("بعدی: " + Format.dropLiveTag(next.programname) + " · ساعت " + Format.time(epochMs: next.start))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(.quaternary.opacity(0.6), in: Capsule())
                         }
                     }
-                    .multilineTextAlignment(.center)
 
                     AsyncButton {
-                        let source = channel.map { SavedItem(kind: .channel, url: API.radioPath, ref: $0.id, title: $0.title, subtitle: info.name, image: $0.logo) }
-                        try await Playback.play(link: info.PlayURL, source: source)
+                        if on {
+                            player.toggle()
+                        } else {
+                            let source = channel.map { SavedItem(kind: .channel, url: API.radioPath, ref: $0.id, title: $0.title, subtitle: info.name, image: $0.logo) }
+                            try await Playback.play(link: info.PlayURL, source: source)
+                            nav.showPlayer = true
+                        }
                     } label: {
-                        Label("پخش زنده", systemImage: "play.fill")
+                        Label(on ? (player.isPlaying ? "در حال پخش · توقف" : "ادامهٔ پخش زنده") : "پخش زنده",
+                              systemImage: on && player.isPlaying ? "waveform" : "play.fill")
+                            .labelStyle(.titleAndIcon)
+                            .symbolEffect(.variableColor.iterative, isActive: on && player.isPlaying)
                             .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 30)
+                            .frame(maxWidth: .infinity, minHeight: 32)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
@@ -189,15 +241,27 @@ struct LiveTab: View {
 
                     if !info.programHome.isEmpty {
                         NavigationLink { HomeInfoView(url: info.programHome, title: info.name) } label: {
-                            Label("صفحه برنامه", systemImage: "info.circle")
-                                .frame(maxWidth: .infinity, minHeight: 30)
+                            Label("صفحهٔ برنامه", systemImage: "info.circle")
+                                .labelStyle(.titleAndIcon)
+                                .frame(maxWidth: .infinity, minHeight: 32)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.large)
                     }
                 }
                 .padding(Theme.gutter)
+                .readableWidth(640)
             }
+            .task { await loadNext() }
+        }
+    }
+
+    private func loadNext() async {
+        guard let tab = channel?.tabs.first(where: { $0.type == "2" && !$0.feedAddress.isEmpty }),
+              let schedule = try? await API.get(Schedule.self, tab.feedAddress) else { return }
+        let records = schedule.EPGRecords
+        if let i = records.firstIndex(where: { $0.status == "live" }), records.indices.contains(i + 1) {
+            next = records[i + 1]
         }
     }
 }
@@ -218,33 +282,31 @@ private struct ScheduleTab: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Text(Format.time(epochMs: record.start))
-                                    .font(.callout.monospacedDigit())
-                                    .foregroundStyle(live ? Color.red : Color.secondary)
+                                    .font(.callout.monospacedDigit().weight(live ? .bold : .regular))
+                                    .foregroundStyle(live ? Theme.live : Color.secondary)
                                     .frame(width: 52, alignment: .leading)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(record.programname).font(.body.weight(live ? .semibold : .regular))
+                                    Text(Format.dropLiveTag(record.programname)).font(.body.weight(live ? .semibold : .regular))
                                     if !record.programdesc1.isEmpty {
                                         Text(record.programdesc1).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                 }
                                 Spacer(minLength: 0)
                                 if live {
-                                    Text("زنده")
-                                        .font(.caption.bold())
-                                        .padding(.horizontal, 8).padding(.vertical, 3)
-                                        .background(.red, in: Capsule())
-                                        .foregroundStyle(.white)
-                                } else {
-                                    Image(systemName: "play.circle").foregroundStyle(.tint)
+                                    LiveBadge(compact: true)
+                                } else if !record.epgDesc.isEmpty {
+                                    PlayGlyph()
                                 }
                             }
+                            .frame(minHeight: 48)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(record.epgDesc.isEmpty)
                     }
                 }
-                .listStyle(.plain)
+                .listStyle(.insetGrouped)
+                .readableWidth()
             }
         }
     }
@@ -273,7 +335,8 @@ private struct ProgramsTab: View {
                         .disabled(program.programHome.isEmpty)
                     }
                 }
-                .listStyle(.plain)
+                .listStyle(.insetGrouped)
+                .readableWidth()
             }
         }
     }
@@ -327,7 +390,7 @@ private struct ArchivePartView: View {
                         AsyncButton {
                             try await Playback.play(link: part.PlayUrlByTime)
                         } label: {
-                            Label("پخش از ساعت \(part.timeStr)", systemImage: "play.circle.fill")
+                            Label("پخش از ساعت " + Format.fa(part.timeStr), systemImage: "play.circle.fill")
                         }
                     }
                 }
@@ -346,7 +409,7 @@ private struct ArchivePartView: View {
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
-                                Image(systemName: "play.circle").foregroundStyle(.tint)
+                                PlayGlyph()
                             }
                             .contentShape(Rectangle())
                         }

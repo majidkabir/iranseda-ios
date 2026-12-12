@@ -265,6 +265,19 @@ struct Episode: Decodable {
         let time = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
         return Format.fa(time.isEmpty ? date : date + "، " + time)
     }
+
+    /// "۲۳ آبان ۱۴۰۵"
+    var dateTitle: String {
+        let parts = year.components(separatedBy: "-")
+        return Format.fa([day, month, parts.first ?? ""].filter { !$0.isEmpty }.joined(separator: " "))
+    }
+
+    /// "ساعت ۲۲:۰۰ · ۲ ساعت"
+    var timeAndLength: String {
+        let parts = year.components(separatedBy: "-")
+        let time = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+        return [Format.fa(time), Format.length(seconds: Double(duration) ?? 0)].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 }
 
 struct TimeArchive: Decodable {
@@ -324,6 +337,63 @@ enum Format {
         if mb >= 1000 { return fa(String(format: "%.1f", mb / 1000)).replacingOccurrences(of: ".", with: "٫") + " گیگابایت" }
         if mb >= 10 { return fa(String(format: "%.0f", mb)) + " مگابایت" }
         return fa(String(format: "%.1f", mb)).replacingOccurrences(of: ".", with: "٫") + " مگابایت"
+    }
+
+    /// A plain Persian sentence for any failure: what happened, not the system's English.
+    static func message(for error: Error) -> String {
+        if let failure = error as? API.Failure { return failure.errorDescription ?? "" }
+        if let url = error as? URLError {
+            switch url.code {
+            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
+                return "اینترنت وصل نیست. اتصال را بررسی کنید و دوباره امتحان کنید."
+            case .timedOut:
+                return "سرور ایران‌صدا جواب نداد. کمی بعد دوباره امتحان کنید."
+            case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
+                return "به سرور ایران‌صدا وصل نشدیم."
+            default:
+                return "اتصال برقرار نشد."
+            }
+        }
+        if error is DecodingError { return "پاسخ سرور قابل خواندن نبود." }
+        return error.localizedDescription
+    }
+
+    /// Server titles of live programmes end in "(زنده)"; the screen already says it is live.
+    static func dropLiveTag(_ text: String) -> String {
+        text.replacingOccurrences(of: "\\s*[(（]زنده[)）]\\s*$", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    /// "۲ ساعت" / "۴۵ دقیقه" / "۱ ساعت و ۱۰ دقیقه" for lengths where seconds do not matter.
+    static func length(seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "" }
+        let minutes = Int((seconds / 60).rounded())
+        let h = minutes / 60, m = minutes % 60
+        if h == 0 { return fa(max(m, 1)) + " دقیقه" }
+        return m == 0 ? fa(h) + " ساعت" : fa(h) + " ساعت و " + fa(m) + " دقیقه"
+    }
+
+    /// A length as VoiceOver should say it: "۳۰ دقیقه و ۳۶ ثانیه".
+    static func spoken(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "" }
+        let t = Int(seconds)
+        let h = t / 3600, m = (t % 3600) / 60, s = t % 60
+        var parts: [String] = []
+        if h > 0 { parts.append(fa(h) + " ساعت") }
+        if m > 0 { parts.append(fa(m) + " دقیقه") }
+        if s > 0 || parts.isEmpty { parts.append(fa(s) + " ثانیه") }
+        return parts.joined(separator: " و ")
+    }
+
+    /// "امروز"، "دیروز"، "۳ روز پیش"…
+    static func ago(_ date: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "امروز" }
+        if cal.isDateInYesterday(date) { return "دیروز" }
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: date), to: cal.startOfDay(for: Date())).day ?? 0
+        if days < 7 { return fa(days) + " روز پیش" }
+        if days < 30 { return fa(days / 7) + " هفته پیش" }
+        return fa(max(days / 30, 1)) + " ماه پیش"
     }
 
     static func time(epochMs: String) -> String {

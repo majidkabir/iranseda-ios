@@ -5,45 +5,50 @@ private struct HomeData {
     var channels: [Channel]
 }
 
-/// First screen: continue listening, favourite stations, live radio, and the content hubs.
+/// First screen: continue listening, live radio, and the collections.
 struct HomeView: View {
     @EnvironmentObject private var library: Library
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var openItem: SavedItem?
+    @State private var openChannel: String?
 
     var body: some View {
         Loader(load: load) { data in
             let hubs = data.config.Base.filter { $0.UrlType == "base" && !$0.tabs.isEmpty }
             let national = data.channels.filter { $0.typeTitle == (data.channels.first?.typeTitle ?? "") }
+            // Only things you can go on with: books and episodes you started and did not finish.
+            let resumable = library.recents.filter { item in
+                item.kind != .channel && (Player.progress(for: item) ?? 0) < 0.99
+            }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 28) {
-                    if !library.recents.isEmpty {
+                LazyVStack(alignment: .leading, spacing: 30) {
+                    if !resumable.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
                             SectionHeader(title: "ادامه شنیدن")
-                            shelf(library.recents.prefix(10).map { $0 }) { item in
-                                SavedCard(item: item)
+                            shelf(Array(resumable.prefix(10))) { item in
+                                SavedCard(item: item, size: sizeClass == .regular ? 176 : 136) { openItem = item }
                             }
                         }
                     }
 
                     if !national.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            SectionHeader(title: "پخش زنده", more: "همه شبکه‌ها") { RadioView() }
+                            SectionHeader(title: "رادیو زنده", more: "همه") { RadioView() }
                             ScrollView(.horizontal, showsIndicators: false) {
-                                LazyHStack(alignment: .top, spacing: 14) {
+                                LazyHStack(alignment: .top, spacing: 16) {
                                     ForEach(national) { channel in
-                                        NavigationLink { ChannelView(channel: channel) } label: {
-                                            StationBubble(channel: channel)
-                                        }
-                                        .buttonStyle(.plain)
+                                        StationBubble(channel: channel, size: sizeClass == .regular ? 92 : 72) { openChannel = channel.id }
                                     }
                                 }
                                 .padding(.horizontal, Theme.gutter)
+                                .padding(.vertical, 2)
                             }
                         }
                     }
 
                     VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "پایگاه‌ها")
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                        SectionHeader(title: "کتاب، پادکست و بیشتر")
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: sizeClass == .regular ? 220 : 150), spacing: 12)], spacing: 12) {
                             ForEach(hubs) { hub in
                                 NavigationLink { HubView(hub: hub) } label: { HubTile(hub: hub) }
                                     .buttonStyle(.plain)
@@ -54,14 +59,13 @@ struct HomeView: View {
                 }
                 .padding(.vertical, 12)
             }
-        }
-        .navigationTitle("ایران‌صدا")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink { SearchView() } label: { Image(systemName: "magnifyingglass") }
-                    .accessibilityLabel("جست‌وجو")
+            .background(Color(.systemGroupedBackground))
+            .navigationDestination(item: $openItem) { SavedItemDestination(item: $0) }
+            .navigationDestination(item: $openChannel) { id in
+                if let channel = data.channels.first(where: { $0.id == id }) { ChannelView(channel: channel) }
             }
         }
+        .navigationTitle("خانه")
     }
 
     private func load() async throws -> HomeData {
@@ -74,7 +78,7 @@ struct HomeView: View {
 
     private func shelf<Item: Identifiable, Card: View>(_ items: [Item], @ViewBuilder card: @escaping (Item) -> Card) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 12) {
+            LazyHStack(alignment: .top, spacing: 14) {
                 ForEach(items) { card($0) }
             }
             .padding(.horizontal, Theme.gutter)
@@ -82,124 +86,155 @@ struct HomeView: View {
     }
 }
 
-/// A recently played or favourite item as a small card.
+/// A book you started: one tap goes on where you stopped; long-press opens its page.
 struct SavedCard: View {
     let item: SavedItem
+    var size: CGFloat = 136
+    let openPage: () -> Void
+    @EnvironmentObject private var nav: AppNav
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var library: Library
 
     var body: some View {
-        NavigationLink { SavedItemDestination(item: item) } label: {
+        let done = Player.progress(for: item)
+        let on = player.isOn(item)
+        AsyncButton {
+            if item.kind == .home { openPage(); return }
+            if on { player.toggle() } else { try await Playback.play(saved: item) }
+            nav.showPlayer = true
+        } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Artwork(link: item.image, title: item.title, symbol: item.kind == .channel ? "dot.radiowaves.left.and.right" : "headphones")
-                    .frame(width: 132, height: 132)
+                Artwork(link: item.image, title: item.title, symbol: item.kind == .home ? "square.stack.fill" : "headphones")
+                    .frame(width: size, height: size)
                     .overlay(alignment: .bottom) {
-                        // How far into this book you are, like the bar on a paused video.
-                        if let done = Player.progress(for: item) {
-                            if done >= 0.99 {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.title3)
-                                    .foregroundStyle(.white, Color.accentColor)
-                                    .frame(maxWidth: .infinity, alignment: .trailing)
-                                    .padding(8)
-                                    .accessibilityLabel("تمام شده")
-                            } else {
-                                Capsule()
-                                    .fill(.white.opacity(0.35))
-                                    .frame(height: 4)
-                                    .overlay(alignment: .leading) {
-                                        GeometryReader { g in
-                                            Capsule().fill(.white).frame(width: max(4, g.size.width * done))
-                                        }
-                                    }
-                                    .environment(\.layoutDirection, .leftToRight)
-                                    .padding(10)
-                                    .accessibilityLabel("\(Format.fa(Int(done * 100))) درصد شنیده شده")
+                        ZStack(alignment: .bottom) {
+                            LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .center, endPoint: .bottom)
+                            HStack(spacing: 8) {
+                                Image(systemName: on && player.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.black)
+                                    .frame(width: 26, height: 26)
+                                    .background(.white, in: Circle())
+                                if let done {
+                                    ProgressLine(value: done).frame(height: 4)
+                                        .environment(\.colorScheme, .dark)
+                                }
                             }
+                            .padding(10)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: Theme.corner))
-                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .overlay(RoundedRectangle(cornerRadius: Theme.corner).strokeBorder(.black.opacity(0.06)))
+                Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            .frame(width: 132, alignment: .leading)
+            .frame(width: size, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button(action: openPage) { Label("رفتن به صفحه", systemImage: "arrow.up.forward.square") }
+            let fav = library.isFavorite(item)
+            Button { library.toggleFavorite(item) } label: {
+                Label(fav ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها", systemImage: fav ? "heart.slash" : "heart")
+            }
+            Button(role: .destructive) { library.removeRecent(item) } label: {
+                Label("حذف از ادامه شنیدن", systemImage: "minus.circle")
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(item.title)
+        .accessibilityValue(caption)
+        .accessibilityHint("برای ادامه پخش بزنید")
+    }
+
+    private var caption: String {
+        if let index = Player.resumeIndex(for: item) { return "ادامه از بخش " + Format.fa(index + 1) }
+        if let done = Player.progress(for: item) { return Format.fa(Int(done * 100)) + "٪ شنیده‌شده" }
+        return item.subtitle
     }
 }
 
+/// A live station: one tap plays it (or pauses it when it is on); long-press opens its page.
 private struct StationBubble: View {
     let channel: Channel
+    var size: CGFloat = 72
+    let openPage: () -> Void
     @EnvironmentObject private var player: Player
+    @EnvironmentObject private var library: Library
 
     var body: some View {
         let on = player.isOn(channel: channel.id)
-        VStack(spacing: 8) {
-            Artwork(link: channel.logo, title: channel.title, symbol: "dot.radiowaves.left.and.right")
-                .frame(width: 72, height: 72)
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(.quaternary))
-                .padding(on ? 4 : 0)
-                .overlay {
-                    if on { Circle().strokeBorder(Color.accentColor, lineWidth: 3) }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if on {
-                        Image(systemName: "waveform")
-                            .font(.caption2.weight(.bold))
-                            .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
-                            .foregroundStyle(.white)
-                            .frame(width: 24, height: 24)
-                            .background(Color.accentColor, in: Circle())
+        AsyncButton {
+            if on { player.toggle() } else { try await Playback.playLive(channel) }
+        } label: {
+            VStack(spacing: 8) {
+                Artwork(link: channel.logo, title: channel.title, symbol: "dot.radiowaves.left.and.right", fit: true)
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(.black.opacity(0.08)))
+                    .padding(4)
+                    .overlay {
+                        Circle().strokeBorder(on ? Color.accentColor : .clear, lineWidth: 3)
                     }
-                }
-                .frame(width: 80, height: 80)
-            Text(channel.title.replacingOccurrences(of: "رادیو ", with: ""))
-                .font(.caption.weight(.medium))
-                .lineLimit(1)
+                    .overlay(alignment: .bottomTrailing) {
+                        if on {
+                            Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                                .font(.caption2.weight(.bold))
+                                .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                                .foregroundStyle(.white)
+                                .frame(width: 26, height: 26)
+                                .background(Color.accentColor, in: Circle())
+                                .overlay(Circle().strokeBorder(Color(.systemGroupedBackground), lineWidth: 2))
+                        }
+                    }
+                Text(channel.title.replacingOccurrences(of: "رادیو ", with: ""))
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .frame(width: size + 12)
         }
-        .frame(width: 80)
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(action: openPage) { Label("صفحه شبکه", systemImage: "info.circle") }
+            let saved = RadioView.saved(channel)
+            let fav = library.isFavorite(saved)
+            Button { library.toggleFavorite(saved) } label: {
+                Label(fav ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها", systemImage: fav ? "heart.slash" : "heart")
+            }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(channel.title)
+        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : "")
+        .accessibilityHint(on ? "برای توقف بزنید" : "برای پخش زنده بزنید")
     }
 }
 
 private struct HubTile: View {
     let hub: Hub
 
-    private var symbol: String? {
-        switch hub.Id {
-        case "1021": return "book.fill"
-        case "1027": return "mic.fill"
-        case "1023": return "music.note"
-        case "1026": return "teddybear.fill"
-        case "1022": return "book.closed.fill"
-        case "1024": return "person.wave.2.fill"
-        case "1025": return "moon.stars.fill"
-        case "1029": return "clock.arrow.circlepath"
-        default: return nil
-        }
-    }
-
     var body: some View {
         HStack(spacing: 12) {
-            if let symbol {
+            if let symbol = hub.symbol {
                 Image(systemName: symbol)
                     .font(.title3)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
-                    .background(Theme.gradient(for: hub.title), in: RoundedRectangle(cornerRadius: 12))
+                    .background(Theme.gradient(for: hub.title, symbol: symbol), in: RoundedRectangle(cornerRadius: 12))
             } else {
-                // Hubs the app has no symbol for (station sites and the like) show the service's own logo.
-                Artwork(link: hub.LogoImage, title: hub.title, symbol: "square.stack.fill")
+                // Collections the app has no symbol for (station sites and the like) show the service's own logo.
+                Artwork(link: hub.LogoImage, title: hub.title, symbol: "square.stack.fill", fit: true)
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            Text(hub.title).font(.body.weight(.medium)).lineLimit(2)
+            Text(hub.title)
+                .font(.body.weight(.semibold))
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
             Spacer(minLength: 0)
         }
         .padding(12)
         .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Theme.corner))
-        .overlay(RoundedRectangle(cornerRadius: Theme.corner).strokeBorder(.quaternary))
         .contentShape(RoundedRectangle(cornerRadius: Theme.corner))
     }
 }
@@ -241,21 +276,11 @@ struct HubView: View {
         }
         .navigationTitle(hub.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            // Always reachable, also while a tab is loading or failed to load.
-            if tabs.count > 1 {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker("بخش", selection: Binding(get: { current?.id ?? "" }, set: { selected = $0 })) {
-                            ForEach(tabs) { tab in Text(tab.Title).tag(tab.id) }
-                        }
-                    } label: {
-                        Image(systemName: "line.3.horizontal.decrease")
-                    }
-                    .accessibilityLabel("انتخاب بخش")
-                }
-            }
-        }
+    }
+
+    /// The service calls each collection's first tab "خانه", which would clash with the Home tab.
+    private func label(_ tab: HubTab) -> String {
+        tab.Title.trimmingCharacters(in: .whitespaces) == "خانه" ? "برگزیده" : tab.Title
     }
 
     private func tabRow(current: HubTab) -> some View {
@@ -267,12 +292,14 @@ struct HubView: View {
                         Haptics.tap()
                         selected = tab.id
                     } label: {
-                        Text(tab.Title)
-                            .font(.subheadline.weight(on ? .semibold : .regular))
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 36)
+                        Text(label(tab))
+                            .font(.subheadline.weight(on ? .semibold : .medium))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
                             .background(on ? Color.accentColor : Color(.secondarySystemFill), in: Capsule())
                             .foregroundStyle(on ? Color.white : Color.primary)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(on ? .isSelected : [])
@@ -280,7 +307,6 @@ struct HubView: View {
             }
             .padding(.horizontal, Theme.gutter)
         }
-        .frame(height: 40)
     }
 }
 
@@ -356,7 +382,7 @@ private struct FeedContent: View {
                 }
                 if hasMore {
                     if loadFailed {
-                        Button("بارگیری بیشتر") { loadFailed = false }
+                        Button("تلاش دوباره") { loadFailed = false }
                             .buttonStyle(.bordered)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
@@ -377,6 +403,7 @@ private struct FeedContent: View {
                 }
             }
             .padding(.vertical, 12)
+            .readableWidth(960)
         }
         .swipeHost()
         .task(id: containers.count) { await preloadBanners() }
@@ -448,8 +475,7 @@ private struct ContainerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !container.Title.isEmpty {
-                SectionHeader(title: container.Title,
-                              more: container.MoreLink.isEmpty ? "" : (container.MoreTitle.isEmpty ? "بیشتر" : container.MoreTitle)) {
+                SectionHeader(title: container.Title, more: container.MoreLink.isEmpty ? "" : "همه") {
                     FeedScreen(url: container.MoreLink, title: container.Title)
                 }
             }

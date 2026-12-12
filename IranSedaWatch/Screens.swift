@@ -12,7 +12,7 @@ struct ItemRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Artwork(link: image, title: title, symbol: symbol)
+            Artwork(link: image, title: title, symbol: symbol, fit: round)
                 .frame(width: 40, height: 40)
                 .clipShape(round ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 8)))
             VStack(alignment: .leading, spacing: 1) {
@@ -70,7 +70,6 @@ struct PlaySavedButton: View {
                 if let done = Player.progress(for: item), done < 0.99 {
                     ProgressView(value: done)
                         .tint(.accentColor)
-                        .environment(\.layoutDirection, .leftToRight)
                 }
             }
         }
@@ -443,12 +442,24 @@ struct HubScreen: View {
             List {
                 ForEach(tabs) { tab in
                     NavigationLink { FeedScreen(url: tab.FeedAddress, title: tab.Title) } label: {
-                        Text(tab.Title)
+                        Label(tab.Title.trimmingCharacters(in: .whitespaces) == "خانه" ? "برگزیده" : tab.Title,
+                              systemImage: Self.tabSymbol(tab.Title))
                     }
                 }
             }
             .navigationTitle(hub.title)
         }
+    }
+}
+
+extension HubScreen {
+    /// A symbol for a collection's tab, by its name.
+    static func tabSymbol(_ title: String) -> String {
+        if title.contains("خانه") { return "star.fill" }
+        if title.contains("تازه") || title.contains("جدید") { return "sparkles" }
+        if title.contains("پربازدید") || title.contains("محبوب") || title.contains("برتر") { return "chart.bar.fill" }
+        if title.contains("دسته") { return "square.grid.2x2.fill" }
+        return "list.bullet"
     }
 }
 
@@ -919,21 +930,21 @@ struct DownloadsScreen: View {
         Group {
             if downloads.items.isEmpty {
                 ContentUnavailableView("دانلودی ندارید", systemImage: "arrow.down.circle",
-                                       description: Text("در صفحه هر کتاب، فایل را به چپ بکشید و «دانلود» را بزنید."))
+                                       description: Text("در صفحهٔ هر کتاب، بخش را به راست بکشید و «دانلود» را بزنید."))
             } else {
                 List {
                     Section {
                         ForEach(downloads.items) { item in
                             Button { play(item) } label: {
                                 ItemRow(image: item.image, title: item.title,
-                                        subtitle: [item.album, item.bytes.map(Format.bytes) ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                                        subtitle: Format.duration(ms: item.durationMs))
                             }
                         }
                         .onDelete { offsets in
                             for item in offsets.map({ downloads.items[$0] }) { downloads.delete(item) }
                         }
                     } footer: {
-                        Text(Format.fa(downloads.items.count) + " فایل · " + Format.bytes(downloads.totalBytes))
+                        Text(Format.fa(downloads.items.count) + " بخش · " + Format.bytes(downloads.totalBytes))
                     }
                 }
             }

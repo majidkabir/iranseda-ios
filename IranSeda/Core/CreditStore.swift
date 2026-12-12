@@ -10,6 +10,11 @@ struct Credits: Codable {
     var voiceLine: String { voice.isEmpty ? "" : voiceLabel + ": " + voice }
 }
 
+struct CreditPair: Hashable {
+    var role: String
+    var names: String
+}
+
 extension PlayerDetail {
     /// Roles that count as the item's voice, most specific first.
     private static let voiceRoles = ["راوی", "گوینده", "خواننده", "سخنران", "قاری", "مداح", "قصه گو", "قصه‌گو"]
@@ -36,6 +41,18 @@ extension PlayerDetail {
                 out.voiceLabel = role
                 break
             }
+        }
+        return out
+    }
+
+    /// Role and names, for the item page: author, voice, translator.
+    var creditPairs: [CreditPair] {
+        let credit = credits
+        var out: [CreditPair] = []
+        if !credit.author.isEmpty { out.append(CreditPair(role: "نویسنده", names: credit.author)) }
+        if !credit.voice.isEmpty { out.append(CreditPair(role: credit.voiceLabel, names: credit.voice)) }
+        if let translator = mainTags.first(where: { Self.clean($0.tagname).hasPrefix("ترجمه") && !$0.tagvalue.isEmpty }) {
+            out.append(CreditPair(role: "ترجمه", names: Self.names(translator.tagvalue)))
         }
         return out
     }

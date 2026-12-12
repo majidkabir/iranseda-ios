@@ -8,6 +8,7 @@ struct IranSedaApp: App {
 
     init() {
         URLCache.shared = URLCache(memoryCapacity: 16 << 20, diskCapacity: 64 << 20)
+        Typography.apply()
         Task.detached(priority: .background) { await ImageStore.shared.prune() }
     }
 
@@ -23,50 +24,104 @@ struct IranSedaApp: App {
     }
 }
 
+enum RootTab: Hashable {
+    case home, radio, library, search
+    case hub(String)
+}
+
+/// App-wide navigation requests (open the player, jump to a tab).
+@MainActor
+final class AppNav: ObservableObject {
+    @Published var showPlayer = false
+    @Published var tab: RootTab = .home
+}
+
 struct RootView: View {
     @EnvironmentObject private var player: Player
-    @State private var showPlayer = false
+    @StateObject private var nav = AppNav()
     @State private var linkFailure: String?
-    @State private var tab: Int
+    @State private var hubs: [Hub] = []
+    @Namespace private var playerZoom
 
-    init() {
-        let start: Int
-        switch Demo.screen {
-        case "radio": start = 1
-        case "library", "downloads", "recents": start = 2
-        case "settings": start = 3
-        default: start = 0
-        }
-        _tab = State(initialValue: start)
-    }
+    init() {}
 
     var body: some View {
-        TabView(selection: $tab) {
-            page { demoRoot ?? AnyView(HomeView()) }
-                .tabItem { Label("خانه", systemImage: "house.fill") }
-                .tag(0)
-            page { RadioView() }
-                .tabItem { Label("رادیو", systemImage: "dot.radiowaves.left.and.right") }
-                .tag(1)
-            page { LibraryView() }
-                .tabItem { Label("کتابخانه", systemImage: "books.vertical.fill") }
-                .tag(2)
-            page { SettingsView() }
-                .tabItem { Label("تنظیمات", systemImage: "gearshape.fill") }
-                .tag(3)
-        }
-        .sheet(isPresented: $showPlayer) {
-            NowPlayingView()
-                .presentationDragIndicator(.visible)
-        }
-        .task { await prepareDemo() }
-        .onOpenURL { url in open(url) }
-        .alert("پخش نشد", isPresented: Binding(
-            get: { linkFailure != nil || player.failure != nil },
-            set: { if !$0 { linkFailure = nil; player.failure = nil } })) {
-            Button("باشه", role: .cancel) {}
-        } message: {
-            Text(linkFailure ?? player.failure ?? "")
+        tabs
+            .environmentObject(nav)
+            .sheet(isPresented: $nav.showPlayer) {
+                NowPlayingView()
+                    .environmentObject(nav)
+                    .presentationDragIndicator(.visible)
+                    .modifier(PlayerPresentation(namespace: playerZoom))
+            }
+            .task {
+                switch Demo.screen {
+                case "radio": nav.tab = .radio
+                case "library", "downloads", "recents", "settings": nav.tab = .library
+                case "search": nav.tab = .search
+                default: break
+                }
+                await prepareDemo()
+            }
+            .task {
+                if let config = try? await API.get(InitConfig.self, API.initPath) {
+                    hubs = config.Base.filter { $0.UrlType == "base" && !$0.tabs.isEmpty }
+                }
+            }
+            .onOpenURL { url in open(url) }
+            .alert("پخش نشد", isPresented: Binding(
+                get: { linkFailure != nil || player.failure != nil },
+                set: { if !$0 { linkFailure = nil; player.failure = nil } })) {
+                Button("باشه", role: .cancel) {}
+            } message: {
+                Text(linkFailure ?? player.failure ?? "")
+            }
+    }
+
+    @ViewBuilder private var tabs: some View {
+        if #available(iOS 18, *) {
+            TabView(selection: $nav.tab) {
+                Tab("خانه", systemImage: "house.fill", value: RootTab.home) {
+                    page { demoRoot ?? AnyView(HomeView()) }
+                }
+                Tab("رادیو", systemImage: "dot.radiowaves.left.and.right", value: RootTab.radio) {
+                    page { RadioView() }
+                }
+                Tab("کتابخانه", systemImage: "books.vertical.fill", value: RootTab.library) {
+                    page { LibraryView() }
+                }
+                // On iPad the sidebar lists every collection; on iPhone they stay on Home.
+                if !hubs.isEmpty {
+                    TabSection("کتاب، پادکست و بیشتر") {
+                        ForEach(hubs) { hub in
+                            Tab(hub.title, systemImage: hub.symbol ?? "square.stack.fill", value: RootTab.hub(hub.Id)) {
+                                page { HubView(hub: hub) }
+                            }
+                            .defaultVisibility(.hidden, for: .tabBar)
+                        }
+                    }
+                }
+                Tab(value: RootTab.search, role: .search) {
+                    page { SearchView(initialQuery: Demo.screen == "search" ? (UserDefaults.standard.string(forKey: "query") ?? "رادیو") : "") }
+                }
+            }
+            .tabViewStyle(.sidebarAdaptable)
+            .modifier(MiniPlayerHost(namespace: playerZoom))
+        } else {
+            TabView(selection: $nav.tab) {
+                page { demoRoot ?? AnyView(HomeView()) }
+                    .tabItem { Label("خانه", systemImage: "house.fill") }
+                    .tag(RootTab.home)
+                page { RadioView() }
+                    .tabItem { Label("رادیو", systemImage: "dot.radiowaves.left.and.right") }
+                    .tag(RootTab.radio)
+                page { LibraryView() }
+                    .tabItem { Label("کتابخانه", systemImage: "books.vertical.fill") }
+                    .tag(RootTab.library)
+                page { SearchView() }
+                    .tabItem { Label("جست‌وجو", systemImage: "magnifyingglass") }
+                    .tag(RootTab.search)
+            }
         }
     }
 
@@ -75,26 +130,20 @@ struct RootView: View {
         guard url.scheme == WidgetSnapshot.scheme,
               let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value,
               let item = Library.shared.item(withID: id) else { return }
-        if item.kind == .home { tab = 2; return }
+        if item.kind == .home { nav.tab = .library; return }
         Task {
             do {
                 try await Playback.play(saved: item)
-                showPlayer = true
+                nav.showPlayer = true
             } catch {
-                linkFailure = error.localizedDescription
+                linkFailure = Format.message(for: error)
             }
         }
     }
 
     private func page<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         NavigationStack { content() }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if player.album != nil {
-                    MiniPlayer { showPlayer = true }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(.snappy, value: player.album != nil)
+            .modifier(LegacyMiniPlayer(namespace: playerZoom))
     }
 
     /// Deep screens chosen by launch argument (`-screen channel`), with or without `-demo YES`.
@@ -105,7 +154,6 @@ struct RootView: View {
         case "detail": return AnyView(DetailView(url: Demo.isOn ? "/book/Details/?g=1" : "/book/Details/?VALID=TRUE&g=730197"))
         case "serial": return AnyView(HomeInfoView(url: "/book/serialhome/?p=1", title: "قصه‌های جزیره"))
         case "episodes": return AnyView(EpisodesView(url: "/radio/programArchiveList/?ch=12", title: "قسمت‌ها"))
-        case "search": return AnyView(SearchView(initialQuery: UserDefaults.standard.string(forKey: "query") ?? "رادیو"))
         default: return nil
         }
     }
@@ -113,8 +161,86 @@ struct RootView: View {
     @MainActor private func prepareDemo() async {
         guard Demo.isOn, Demo.screen != "empty" else { return }
         let live = Demo.screen == "playerlive"
-        try? await Playback.play(link: live ? "/radio/liveplayer/?CH=12" : "/book/Details/?g=1")
-        if !live { player.jump(to: 1) }
-        if Demo.screen.hasPrefix("player") { showPlayer = true }
+        if live {
+            if let list = try? await API.get(RadioList.self, API.radioPath), let channel = list.channels.first(where: { $0.id == "12" }) {
+                try? await Playback.playLive(channel)
+            }
+        } else {
+            let saved = SavedItem(kind: .detail, url: "/book/Details/?g=1", title: "نام من سرخ", subtitle: "کتاب گویا", image: "")
+            try? await Playback.play(link: "/book/Details/?g=1", source: saved)
+            player.jump(to: 1)
+        }
+        if Demo.screen.hasPrefix("player") { nav.showPlayer = true }
+    }
+}
+
+/// iOS 26: the mini player lives in the tab bar's own accessory slot, as in Apple Music.
+private struct MiniPlayerHost: ViewModifier {
+    let namespace: Namespace.ID
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var nav: AppNav
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.2, *) {
+            content
+                .tabViewBottomAccessory(isEnabled: player.album != nil) {
+                    MiniPlayer(style: .accessory) { nav.showPlayer = true }
+                        .matchedTransitionSource(id: "player", in: namespace)
+                }
+                .tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            content
+        }
+    }
+}
+
+/// Before iOS 26: the mini player as a floating bar above the tab bar of each page.
+private struct LegacyMiniPlayer: ViewModifier {
+    let namespace: Namespace.ID
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var nav: AppNav
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.2, *) {
+            content
+        } else {
+            content
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if player.album != nil {
+                        MiniPlayer(style: .floating) { nav.showPlayer = true }
+                            .modifier(ZoomSource(namespace: namespace))
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 6)
+                            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(.snappy, value: player.album != nil)
+        }
+    }
+}
+
+private struct ZoomSource: ViewModifier {
+    let namespace: Namespace.ID
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.matchedTransitionSource(id: "player", in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
+/// The player grows out of the mini player; on iPad it takes a page-sized sheet.
+private struct PlayerPresentation: ViewModifier {
+    let namespace: Namespace.ID
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content
+                .navigationTransition(.zoom(sourceID: "player", in: namespace))
+                .presentationSizing(.page)
+        } else {
+            content
+        }
     }
 }

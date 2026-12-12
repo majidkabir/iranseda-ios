@@ -1,6 +1,51 @@
 import AVKit
 import SwiftUI
 
+/// Vazirmatn, an open-source Persian face, for headings only; body text stays in the system font.
+extension Font {
+    static func display(_ style: Font.TextStyle, heavy: Bool = false) -> Font {
+        let size: CGFloat
+        switch style {
+        case .largeTitle: size = 34
+        case .title: size = 28
+        case .title2: size = 23
+        case .title3: size = 21
+        case .headline: size = 18
+        default: size = 17
+        }
+        return .custom(heavy ? "Vazirmatn-ExtraBold" : "Vazirmatn-Bold", size: size, relativeTo: style)
+    }
+}
+
+enum Typography {
+    /// Navigation bar titles in Vazirmatn, scaled with the user's text size.
+    static func apply() {
+        if let large = UIFont(name: "Vazirmatn-Black", size: 34) {
+            UINavigationBar.appearance().largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: large)]
+        }
+        if let inline = UIFont(name: "Vazirmatn-Bold", size: 17) {
+            UINavigationBar.appearance().titleTextAttributes = [.font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: inline)]
+        }
+    }
+}
+
+/// On iPad, keep reading columns to a comfortable width in the middle of the screen.
+struct ReadableWidth: ViewModifier {
+    var max: CGFloat = 720
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    func body(content: Content) -> some View {
+        if sizeClass == .regular {
+            content.frame(maxWidth: max).frame(maxWidth: .infinity)
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func readableWidth(_ max: CGFloat = 720) -> some View { modifier(ReadableWidth(max: max)) }
+}
+
 struct SectionHeader<Destination: View>: View {
     let title: String
     var more: String = ""
@@ -8,20 +53,22 @@ struct SectionHeader<Destination: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.title3.bold())
+            Text(title).font(.display(.title3)).accessibilityAddTraits(.isHeader)
             Spacer()
             if !more.isEmpty {
                 NavigationLink(destination: destination) {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 3) {
                         Text(more)
                         Image(systemName: "chevron.forward").font(.caption.bold())
                     }
-                    .font(.subheadline)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel(more + "، " + title)
             }
         }
         .padding(.horizontal, Theme.gutter)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -105,12 +152,12 @@ struct VoiceLine: View {
             Group {
                 if !shown.isEmpty {
                     Text(shown)
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .transition(.opacity)
                 } else if reserveSpace {
-                    Text(" ").font(.caption2).accessibilityHidden(true)
+                    Text(" ").font(.caption).accessibilityHidden(true)
                 }
             }
             .task(id: link) {

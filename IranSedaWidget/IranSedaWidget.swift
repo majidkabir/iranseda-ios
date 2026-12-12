@@ -25,11 +25,17 @@ struct SedaWidgetView: View {
     let snapshot: WidgetSnapshot
     @Environment(\.widgetFamily) private var family
 
-    private let accent = Color(red: 0.05, green: 0.58, blue: 0.42)
+    private let accent = Color(red: 0.04, green: 0.48, blue: 0.34)
 
     var body: some View {
         Group {
-            if snapshot.recent == nil && snapshot.stations.isEmpty {
+            if family == .accessoryCircular {
+                circular
+            } else if family == .accessoryRectangular {
+                rectangular
+            } else if family == .accessoryInline {
+                inline
+            } else if snapshot.recent == nil && snapshot.stations.isEmpty {
                 empty
             } else if family == .systemSmall {
                 small
@@ -38,7 +44,46 @@ struct SedaWidgetView: View {
             }
         }
         .environment(\.layoutDirection, .rightToLeft)
-        .containerBackground(for: .widget) { Color(.systemBackground) }
+        .containerBackground(for: .widget) {
+            if family == .accessoryCircular || family == .accessoryRectangular || family == .accessoryInline {
+                Color.clear
+            } else {
+                Color(.systemBackground)
+            }
+        }
+    }
+
+    // Lock screen: what to go on with, one tap away.
+    private var lockEntry: WidgetSnapshot.Entry? { snapshot.recent ?? snapshot.stations.first }
+
+    private var circular: some View {
+        ZStack {
+            AccessoryWidgetBackground()
+            Image(systemName: lockEntry?.isStation == true ? "dot.radiowaves.left.and.right" : "headphones")
+                .font(.title3.weight(.semibold))
+        }
+        .widgetURL(lockEntry?.url)
+        .accessibilityLabel(lockEntry.map { ($0.isStation ? "پخش زنده " : "ادامه ") + $0.title } ?? "Seda+")
+    }
+
+    private var rectangular: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Label(lockEntry?.isStation == true ? "پخش زنده" : "ادامه شنیدن",
+                  systemImage: lockEntry?.isStation == true ? "dot.radiowaves.left.and.right" : "headphones")
+                .font(.caption.weight(.semibold))
+                .widgetAccentable()
+            Text(lockEntry?.title ?? "چیزی پخش کنید").font(.headline).lineLimit(1)
+            if let subtitle = lockEntry?.subtitle, !subtitle.isEmpty {
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .widgetURL(lockEntry?.url)
+    }
+
+    private var inline: some View {
+        Label(lockEntry?.title ?? "Seda+", systemImage: lockEntry?.isStation == true ? "dot.radiowaves.left.and.right" : "headphones")
+            .widgetURL(lockEntry?.url)
     }
 
     private var empty: some View {
@@ -116,8 +161,8 @@ struct SedaWidget: Widget {
         StaticConfiguration(kind: WidgetSnapshot.kind, provider: SedaProvider()) { entry in
             SedaWidgetView(snapshot: entry.snapshot)
         }
-        .configurationDisplayName("ایران‌صدا")
-        .description("ادامه شنیدن و شبکه‌های دلخواه شما.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .configurationDisplayName("Seda+")
+        .description("ادامهٔ شنیدن و شبکه‌های دلخواه شما، روی صفحهٔ اصلی و صفحهٔ قفل.")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }

@@ -8,11 +8,12 @@ struct PlayerScreen: View {
 
     var body: some View {
         TabView {
-            PlayerControls()
             if !Demo.isOn {
-                // The system's own Now Playing view: Digital Crown volume and the output picker.
+                // First: the system's own Now Playing view, so the Digital Crown sets the volume
+                // and the output can be picked straight away.
                 NowPlayingView()
             }
+            PlayerControls()
             PlayerOptions()
         }
         .tabViewStyle(.verticalPage)
@@ -50,11 +51,9 @@ private struct PlayerControls: View {
                         Spacer()
                         Text("-" + Format.clock(max(player.duration - player.position, 0)))
                     }
-                    .font(.system(size: 11).monospacedDigit())
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
                 }
-                // Time runs left to right, as on every player.
-                .environment(\.layoutDirection, .leftToRight)
             }
 
             Spacer(minLength: 0)
@@ -65,28 +64,26 @@ private struct PlayerControls: View {
                     playButton
                     Spacer()
                 } else {
-                    control("gobackward.15", label: "۱۵ ثانیه عقب") { player.skip(-15) }
+                    skip(forward: false)
                     Spacer(minLength: 0)
                     playButton
                     Spacer(minLength: 0)
-                    control("goforward.15", label: "۱۵ ثانیه جلو") { player.skip(15) }
+                    skip(forward: true)
                 }
             }
-            .environment(\.layoutDirection, .leftToRight)
 
             if !player.isLive, (player.album?.items.count ?? 0) > 1 {
                 HStack {
-                    control("backward.end.fill", label: "قبلی", small: true) { player.previous() }
+                    control("backward.end.fill", label: "بخش قبلی") { player.previous() }
                         .disabled(!player.hasPrevious)
                     Spacer()
                     Text(Format.fa(player.index + 1) + " از " + Format.fa(player.album?.items.count ?? 0))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Spacer()
-                    control("forward.end.fill", label: "بعدی", small: true) { player.next() }
+                    control("forward.end.fill", label: "بخش بعدی") { player.next() }
                         .disabled(!player.hasNext)
                 }
-                .environment(\.layoutDirection, .leftToRight)
             }
         }
         .padding(.horizontal, 4)
@@ -114,17 +111,38 @@ private struct PlayerControls: View {
         .accessibilityLabel(player.isPlaying ? "توقف" : "پخش")
     }
 
-    private func control(_ symbol: String, label: String, small: Bool = false, action: @escaping () -> Void) -> some View {
+    /// Previous / next follow the reading direction, as Apple advises for right-to-left layouts.
+    private func control(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button {
             Haptics.tap()
             action()
         } label: {
             Image(systemName: symbol)
-                .font(small ? .footnote : .title3)
-                .frame(width: small ? 32 : 44, height: small ? 28 : 44)
+                .font(.body)
+                .flipsForRightToLeftLayoutDirection(true)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+
+    private func skip(forward: Bool) -> some View {
+        Button {
+            Haptics.tap()
+            player.skip(forward ? 15 : -15)
+        } label: {
+            ZStack {
+                Image(systemName: forward ? "goforward" : "gobackward")
+                    .font(.system(size: 26))
+                    .flipsForRightToLeftLayoutDirection(true)
+                Text("۱۵").font(.system(size: 9, weight: .bold)).offset(y: 1)
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(forward ? "۱۵ ثانیه جلو" : "۱۵ ثانیه عقب")
     }
 }
 
