@@ -78,7 +78,7 @@ struct LibraryView: View {
             .environment(\.layoutDirection, .rightToLeft)
             .font(.vz(.body))
             // Tall enough that the whole form shows without a cut-off footer.
-            .presentationSizing(.page)
+            .modifier(PageSizedSheet())
         }
         .confirmationDialog("تاریخچهٔ شنیدن پاک شود؟", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("پاک کردن", role: .destructive) { library.clearRecents() }
@@ -423,6 +423,17 @@ struct SettingsView: View {
                 Haptics.success()
             }
             Button("انصراف", role: .cancel) {}
+        }
+    }
+}
+
+/// iOS 18+: a page-sized sheet, so a long form is not cut off.
+private struct PageSizedSheet: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.presentationSizing(.page)
+        } else {
+            content
         }
     }
 }
