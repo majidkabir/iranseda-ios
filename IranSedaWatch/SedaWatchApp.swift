@@ -61,6 +61,12 @@ struct WatchRoot: View {
             Text(player.failure ?? "")
         }
         .task { await prepareDemo() }
+        // Complication taps arrive as sedaplus://open?id=<saved item id>.
+        .onOpenURL { url in
+            guard let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value,
+                  let item = Library.shared.item(withID: id), item.kind != .home else { return }
+            Task { try? await nav.play { try await Playback.play(saved: item) } }
+        }
     }
 
     /// Screenshots open a screen directly with `-screen <name>`.

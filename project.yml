@@ -103,10 +103,13 @@ targets:
         excludes: [CarPlay.swift, Shortcuts.swift]
       - path: IranSeda/UI/Common.swift
       - Shared
+    dependencies:
+      - target: IranSedaWatchWidget
     entitlements:
       path: IranSedaWatch/IranSedaWatch.entitlements
       properties:
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.majidkabir.iranseda
+        com.apple.security.application-groups: [group.com.majidkabir.iranseda]
     info:
       path: IranSedaWatch/Info.plist
       properties:
@@ -117,6 +120,9 @@ targets:
         WKApplication: true
         WKCompanionAppBundleIdentifier: com.majidkabir.iranseda
         WKRunsIndependentlyOfCompanionApp: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.majidkabir.iranseda.watch
+            CFBundleURLSchemes: [sedaplus]
         UIBackgroundModes: [audio]
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
@@ -126,6 +132,32 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.majidkabir.iranseda.watchkitapp
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "4"
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+  # Watch face and Smart Stack widget.
+  IranSedaWatchWidget:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - IranSedaWatchWidget
+      - Shared
+    entitlements:
+      path: IranSedaWatchWidget/IranSedaWatchWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.majidkabir.iranseda]
+    info:
+      path: IranSedaWatchWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Seda+
+        CFBundleLocalizations: [fa]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.majidkabir.iranseda.watchkitapp.widget
         TARGETED_DEVICE_FAMILY: "4"
         CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES

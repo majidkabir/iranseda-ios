@@ -1,0 +1,74 @@
+import SwiftUI
+import WidgetKit
+
+/// Watch face and Smart Stack: go on with the last book or station in one tap.
+struct WatchEntry: TimelineEntry {
+    let date: Date
+    let snapshot: WidgetSnapshot
+}
+
+struct WatchProvider: TimelineProvider {
+    func placeholder(in context: Context) -> WatchEntry { WatchEntry(date: .now, snapshot: .sample) }
+
+    func getSnapshot(in context: Context, completion: @escaping (WatchEntry) -> Void) {
+        completion(WatchEntry(date: .now, snapshot: context.isPreview ? .sample : .load()))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<WatchEntry>) -> Void) {
+        // The watch app reloads this whenever history or favourites change.
+        completion(Timeline(entries: [WatchEntry(date: .now, snapshot: .load())], policy: .never))
+    }
+}
+
+struct WatchWidgetView: View {
+    let snapshot: WidgetSnapshot
+    @Environment(\.widgetFamily) private var family
+
+    private var entry: WidgetSnapshot.Entry? { snapshot.recent ?? snapshot.stations.first }
+    private var symbol: String { entry?.isStation == true ? "dot.radiowaves.left.and.right" : "headphones" }
+
+    var body: some View {
+        Group {
+            switch family {
+            case .accessoryCircular:
+                ZStack {
+                    AccessoryWidgetBackground()
+                    Image(systemName: symbol).font(.title3.weight(.semibold))
+                }
+            case .accessoryCorner:
+                Image(systemName: symbol)
+                    .font(.title3.weight(.semibold))
+                    .widgetLabel { Text(entry?.title ?? "Seda+") }
+            case .accessoryInline:
+                Label(entry?.title ?? "Seda+", systemImage: symbol)
+            default:
+                VStack(alignment: .leading, spacing: 1) {
+                    Label(entry?.isStation == true ? "پخش زنده" : "ادامه شنیدن", systemImage: symbol)
+                        .font(.caption2.weight(.semibold))
+                        .widgetAccentable()
+                    Text(entry?.title ?? "چیزی پخش کنید").font(.headline).lineLimit(1)
+                    if let subtitle = entry?.subtitle, !subtitle.isEmpty {
+                        Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .environment(\.layoutDirection, .rightToLeft)
+        .widgetURL(entry?.url)
+        .containerBackground(for: .widget) { Color.clear }
+        .accessibilityLabel(entry.map { ($0.isStation ? "پخش زنده " : "ادامه ") + $0.title } ?? "Seda+")
+    }
+}
+
+@main
+struct SedaWatchWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: WidgetSnapshot.kind, provider: WatchProvider()) { entry in
+            WatchWidgetView(snapshot: entry.snapshot)
+        }
+        .configurationDisplayName("Seda+")
+        .description("ادامهٔ شنیدن با یک لمس.")
+        .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline, .accessoryCorner])
+    }
+}
