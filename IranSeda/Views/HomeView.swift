@@ -641,7 +641,7 @@ private struct BoxLink<Label: View>: View {
             if let saved = box.saved {
                 let fav = library.isFavorite(saved)
                 Button { library.toggleFavorite(saved) } label: {
-                    Label(fav ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها", systemImage: fav ? "heart.slash" : "heart")
+                    SwiftUI.Label(fav ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها", systemImage: fav ? "heart.slash" : "heart")
                 }
             }
         }
