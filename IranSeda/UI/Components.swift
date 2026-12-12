@@ -175,15 +175,15 @@ struct FavoriteButton: View {
             Haptics.tap()
             withAnimation(.snappy) { library.toggleFavorite(item) }
         } label: {
-            // One heart colour in both states: outline when off, filled when on.
+            // A plain outline when off, a red heart when on (as in Music).
             Image(systemName: on ? "heart.fill" : "heart")
-                .foregroundStyle(Color.red)
+                .foregroundStyle(on ? Color.red : Color.primary)
                 .symbolEffect(.bounce, value: on)
         }
         .sensoryFeedback(.impact(weight: .light), trigger: on)
         // VoiceOver hears the state ("selected"); the hint says what a tap does.
         .accessibilityLabel("علاقه‌مندی")
-        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityAddTraits(on ? [.isToggle, .isSelected] : .isToggle)
         .accessibilityHint(on ? "از علاقه‌مندی‌ها برداشته می‌شود" : "به علاقه‌مندی‌ها افزوده می‌شود")
     }
 }
@@ -290,6 +290,8 @@ struct DownloadRing: View {
                 Image(systemName: "stop.fill").font(.system(size: 9)).foregroundStyle(.tint)
             }
             .frame(width: 24, height: 24)
+            // Fills clockwise, like a clock: time runs left to right.
+            .environment(\.layoutDirection, .leftToRight)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }

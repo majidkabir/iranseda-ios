@@ -114,10 +114,10 @@ struct Artwork: View {
                         // A big tile names what it is, like a book cover.
                         VStack(alignment: .leading, spacing: 6) {
                             Image(systemName: symbol)
-                                .font(.system(size: side * 0.16, weight: .semibold))
+                                .font(.custom("Vazirmatn-SemiBold", fixedSize: side * 0.16))
                             Spacer(minLength: 0)
                             Text(title)
-                                .font(.system(size: max(13, side * 0.11), weight: .bold))
+                                .font(.custom("Vazirmatn-Bold", fixedSize: max(13, side * 0.11)))
                                 .lineLimit(3)
                                 .minimumScaleFactor(0.8)
                         }
@@ -184,7 +184,7 @@ struct Loader<T, Content: View>: View {
     @ViewBuilder private var waiting: some View {
         if let failure {
             ContentUnavailableView {
-                Label("باز نشد", systemImage: "wifi.exclamationmark")
+                Label("اتصال برقرار نشد", systemImage: "wifi.exclamationmark")
             } description: {
                 Text(failure)
             } actions: {

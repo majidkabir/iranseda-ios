@@ -68,24 +68,30 @@ struct StationRow: View {
     let openPage: () -> Void
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: Library
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let on = player.isOn(channel: channel.id)
-        HStack(spacing: 12) {
+        let big = typeSize.isAccessibilitySize
+        // At the largest text sizes the name gets the full width: no logo, and (i) goes below.
+        let outer = big ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        outer {
             AsyncButton {
                 if on { player.toggle() } else { try await Playback.playLive(channel) }
             } label: {
                 HStack(spacing: 12) {
-                    Artwork(link: channel.logo, title: "", symbol: "dot.radiowaves.left.and.right", fit: true)
-                        .frame(width: 48, height: 48)
-                        .clipShape(Circle())
-                        .overlay(Circle().strokeBorder(.black.opacity(0.08)))
+                    if !big {
+                        Artwork(link: channel.logo, title: "", symbol: "dot.radiowaves.left.and.right", fit: true)
+                            .frame(width: 48, height: 48)
+                            .clipShape(Circle())
+                            .overlay(Circle().strokeBorder(.black.opacity(0.08)))
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(channel.title)
                             .font(.vz(.body, .semibold))
                             .foregroundStyle(on ? Color.accentColor : Color.primary)
                         if !channel.name.isEmpty {
-                            Text(Format.dropLiveTag(channel.name)).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                            Text(Format.dropLiveTag(channel.name)).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(big ? 2 : 1)
                         }
                     }
                     Spacer(minLength: 0)
@@ -234,9 +240,10 @@ struct LiveTab: View {
                             Text(info.desc2).font(.vz(.callout)).foregroundStyle(Theme.secondaryText).multilineTextAlignment(.center)
                         }
                         if let next {
-                            Text("بعدی: " + Format.dropLiveTag(next.programname) + "، " + Format.time(epochMs: next.start))
+                            (Text("بعدی: ") + Text(Format.dropLiveTag(next.programname)).font(.vz(.subheadline, .semibold))
+                             + Text("، " + Format.time(epochMs: next.start)))
                                 .font(.vz(.subheadline))
-                                .foregroundStyle(Theme.secondaryText)
+                                .foregroundStyle(.primary.opacity(0.8))
                                 .padding(.horizontal, 12).padding(.vertical, 6)
                                 .background(.quaternary.opacity(0.6), in: Capsule())
                         }

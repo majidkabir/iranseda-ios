@@ -170,8 +170,9 @@ private struct StationRow: View {
                 Label(library.isFavorite(saved) ? "برداشتن" : "افزودن", systemImage: library.isFavorite(saved) ? "heart.slash" : "heart")
             }
             .tint(.pink)
+            .accessibilityLabel(library.isFavorite(saved) ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها")
         }
-        .accessibilityHint("پخش زنده را شروع می‌کند")
+        .accessibilityHint(on ? "پخش‌کننده را باز می‌کند" : "پخش زنده را شروع می‌کند")
     }
 }
 
@@ -373,7 +374,7 @@ struct HubsScreen: View {
                 }
             }
         }
-        .navigationTitle("کتاب‌ها")
+        .navigationTitle("مجموعه‌ها")
     }
 }
 
@@ -581,15 +582,13 @@ struct DetailScreen: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
-                    // A long name goes under the cover (the bar keeps short titles only, clear of the clock).
-                    if detail.displayTitle.count > 11 {
-                        Text(detail.displayTitle)
-                            .font(.vz(.headline))
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity)
-                            .listRowBackground(Color.clear)
-                            .accessibilityAddTraits(.isHeader)
-                    }
+                    // The name under the cover, whole (no bar title to run into the clock).
+                    Text(detail.displayTitle)
+                        .font(.vz(.headline))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                        .accessibilityAddTraits(.isHeader)
 
                     // Play straight under the title.
                     let resumeAt = Player.resumeIndex(for: saved).flatMap { detail.items.indices.contains($0) ? $0 : nil }
@@ -644,7 +643,8 @@ struct DetailScreen: View {
                     }
                 }
             }
-            .watchTitle(detail.displayTitle)
+            // No bar title: the name is right under the cover, whole.
+            .navigationTitle("")
             // The book's colour behind the page, as system apps tint their detail screens.
             .containerBackground(Theme.tint(for: detail.displayTitle, symbol: "headphones").gradient, for: .navigation)
         }
@@ -737,6 +737,7 @@ struct SeriesScreen: View {
                             .frame(width: 84, height: 84)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                         Text(name).font(.vz(.headline)).multilineTextAlignment(.center)
+                            .accessibilityAddTraits(.isHeader)
                         if !info.radioName.isEmpty {
                             Text(info.radioName).font(.vz(.caption2)).foregroundStyle(.secondary)
                         }
@@ -759,7 +760,7 @@ struct SeriesScreen: View {
                     FavoriteRow(item: SavedItem(kind: .home, url: url, title: name, subtitle: info.radioName, image: info.imageurl))
                 }
             }
-            .watchTitle(name)
+            .navigationTitle("")
         }
     }
 }
@@ -883,7 +884,7 @@ struct SearchScreen: View {
                 }
                 .listRowBackground(Color.clear)
             } else if trimmed.count >= 2, model.searched == trimmed, found.isEmpty, stations.isEmpty {
-                ContentUnavailableView.search(text: trimmed)
+                ContentUnavailableView("نتیجه‌ای برای «" + trimmed + "» پیدا نشد", systemImage: "magnifyingglass")
             }
         }
         .navigationTitle("جست‌وجو")
@@ -1025,10 +1026,22 @@ struct WatchSettings: View {
     }
 }
 
+private extension View {
+    static func shortTitle(_ title: String) -> String {
+        var out = ""
+        for word in title.split(separator: " ") {
+            let next = out.isEmpty ? String(word) : out + " " + word
+            if next.count > 11 { break }
+            out = next
+        }
+        return out.isEmpty ? String(title.prefix(10)) + "…" : out + "…"
+    }
+}
+
 extension View {
     /// Titles from the service can be long; on the watch a long one runs into the clock.
     func watchTitle(_ title: String) -> some View {
-        // A long one is shortened rather than dropped, so every page keeps a name.
-        navigationTitle(title.count <= 11 ? title : String(title.prefix(10)).trimmingCharacters(in: .whitespaces) + "…")
+        // A long one is cut at a word, never mid-word.
+        navigationTitle(title.count <= 11 ? title : Self.shortTitle(title))
     }
 }

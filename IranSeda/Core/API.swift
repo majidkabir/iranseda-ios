@@ -16,7 +16,7 @@ enum API {
         var errorDescription: String? {
             switch self {
             case .badURL: return "نشانی نامعتبر است"
-            case .http(let code): return "سرور پاسخ \(code) داد"
+            case .http(let code): return "خطای سرور (" + Format.fa(code) + ")؛ کمی بعد دوباره تلاش کنید."
             case .empty: return "چیزی پیدا نشد"
             }
         }
@@ -85,6 +85,10 @@ enum API {
         // "کلام(سنتی" → "کلام (سنتی", "(تکرار)صبح" → "(تکرار) صبح"
         ("(\\p{Arabic})\\(", "$1 ("),
         ("\\)(\\p{Arabic})", ") $1"),
+        // "بی کلام" → "بی‌کلام" (only before a word of three letters or more, so "بی تو" stays)
+        ("(^|[^\\p{Arabic}])(بی) (?=\\p{Arabic}{3,})", "$1$2\u{200C}"),
+        // runs of spaces → one
+        ("[ ]{2,}", " "),
         // ezafe written as "ه‌ی" → "هٔ", the app's own style
         ("ه\u{200C}ی(?=$|[^\\p{Arabic}])", "هٔ"),
     ]

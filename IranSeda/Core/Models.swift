@@ -410,6 +410,8 @@ enum Format {
         calendar.timeZone = TimeZone(identifier: "Asia/Tehran") ?? .current
         guard let date = calendar.date(from: DateComponents(year: y, month: m + 1, day: d)) else { return nil }
         let f = DateFormatter()
+        // Latin digits in, Persian digits out (an Arabic-region device would otherwise give ٢٢:٠٠).
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.calendar = calendar
         f.locale = Locale(identifier: "fa_IR")
         f.dateFormat = "EEEE"
@@ -432,6 +434,8 @@ enum Format {
     static func time(epochMs: String) -> String {
         guard let v = Double(epochMs), v > 0 else { return "" }
         let f = DateFormatter()
+        // Latin digits in, Persian digits out (an Arabic-region device would otherwise give ٢٢:٠٠).
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "HH:mm"
         // In the listener's own time zone: for someone abroad, Tehran times would read wrong.
         f.timeZone = .current
@@ -441,6 +445,8 @@ enum Format {
     /// A clock time as "۲۲:۳۰" (24-hour, Persian digits), never "10:30 PM".
     static func clockTime(_ date: Date) -> String {
         let f = DateFormatter()
+        // Latin digits in, Persian digits out (an Arabic-region device would otherwise give ٢٢:٠٠).
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "HH:mm"
         return fa(f.string(from: date))
     }

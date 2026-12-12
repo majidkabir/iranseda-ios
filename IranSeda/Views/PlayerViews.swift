@@ -44,7 +44,10 @@ struct MiniPlayer: View {
             .accessibilityShowsLargeContentViewer {
                 Label(Format.dropLiveTag(player.title), systemImage: player.isLive ? "dot.radiowaves.left.and.right" : "headphones")
             }
+            .accessibilityAction(named: "۱۵ ثانیه جلو") { player.skip(15) }
 
+            // Play and skip read left to right, as in the full player: ⏯ then ↻۱۵.
+            HStack(spacing: 10) {
             Button {
                 Haptics.tap()
                 player.toggle()
@@ -52,11 +55,15 @@ struct MiniPlayer: View {
                 ZStack {
                     // How far into the file: a thin ring around play/pause (clear of the title's descenders).
                     if !player.isLive {
-                        Circle().stroke(.quaternary, lineWidth: 2.5).frame(width: 36, height: 36)
-                        Circle().trim(from: 0, to: max(0.01, player.progress))
-                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .frame(width: 36, height: 36)
+                        ZStack {
+                            Circle().stroke(.quaternary, lineWidth: 2.5)
+                            Circle().trim(from: 0, to: max(0.01, player.progress))
+                                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                        }
+                        .frame(width: 36, height: 36)
+                        // Clockwise, like a clock.
+                        .environment(\.layoutDirection, .leftToRight)
                     }
                     if player.isBuffering {
                         ProgressView()
@@ -90,6 +97,8 @@ struct MiniPlayer: View {
                 .accessibilityLabel("۱۵ ثانیه جلو")
                 .accessibilityShowsLargeContentViewer { Label("۱۵ ثانیه جلو", systemImage: "goforward.15") }
             }
+            }
+            .environment(\.layoutDirection, .leftToRight)
         }
         // A comfortable width with the controls next to the title, also in iPad's wide accessory.
         .frame(maxWidth: style == .floating || sizeClass == .regular ? 620 : .infinity)
@@ -315,18 +324,15 @@ struct NowPlayingView: View {
     @ViewBuilder private var scrubber: some View {
         let shown = dragValue ?? player.position
         VStack(spacing: 4) {
-            Slider(
-                value: Binding(get: { shown }, set: { dragValue = $0 }),
-                in: 0...max(player.duration, 1),
-                onEditingChanged: { editing in
-                    if !editing, let value = dragValue {
-                        player.seek(to: value)
-                        dragValue = nil
-                    }
-                }
-            )
-            // The player is coloured by its artwork only; the bar stays neutral.
-            .tint(.primary)
+            // A slim bar that thickens under the finger, as in Music and Podcasts. No knob to lose
+            // against a pale artwork tint; the whole width is the target.
+            Scrubber(value: shown, total: max(player.duration, 1),
+                     onDrag: { dragValue = $0 },
+                     onEnd: { value in
+                         player.seek(to: value)
+                         dragValue = nil
+                     })
+            .accessibilityElement()
             .accessibilityLabel("موقعیت پخش")
             .accessibilityValue(Format.spoken(shown) + " از " + Format.spoken(player.duration))
             .accessibilityAdjustableAction { direction in
@@ -581,7 +587,7 @@ private struct LiveNowNext: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                if now == nil { Spacer() }
+                if now == nil || next == nil { Spacer() }
                 LiveBadge(filled: true)
                 if let now, let next, let from = Double(now.start), let to = Double(next.start), to > from {
                     TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -604,7 +610,15 @@ private struct LiveNowNext: View {
                     Spacer()
                 }
             }
-            if now == nil, let about = [player.album?.abstract, player.album?.desc].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+            if let now, next == nil {
+                // On air now, with no "next" in the schedule: say since when.
+                Text(Format.dropLiveTag(now.programname) + "، از " + Format.time(epochMs: now.start))
+                    .font(.vz(.subheadline))
+                    .foregroundStyle(.primary.opacity(0.75))
+                    .multilineTextAlignment(.center)
+            }
+            if now == nil, let about = [player.album?.abstract, player.album?.desc,
+                                        player.source.map { "پخش زنده از " + $0.title }].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
                 // No schedule: say what the station plays instead of leaving a gap.
                 Text(about)
                     .font(.vz(.subheadline))
@@ -802,5 +816,54 @@ struct GridLayoutTwoColumns: Layout {
             }
             y += h + spacing
         }
+    }
+}
+
+/// The player's timeline: 5 pt, growing to 11 pt while dragged, filling left to right.
+private struct Scrubber: View {
+    let value: Double
+    let total: Double
+    let onDrag: (Double) -> Void
+    let onEnd: (Double) -> Void
+    @State private var dragging = false
+    @State private var startValue: Double = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let fraction = min(max(value / total, 0), 1)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.18))
+                Capsule().fill(Color.primary.opacity(dragging ? 1 : 0.85))
+                    .frame(width: max(dragging ? 11 : 5, geo.size.width * fraction))
+            }
+            .frame(height: dragging ? 11 : 5)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        if !dragging {
+                            dragging = true
+                            startValue = value
+                        }
+                        // Relative drag: grabbing anywhere does not jump; moving the finger moves time.
+                        let delta = Double(drag.translation.width / max(geo.size.width, 1)) * total
+                        onDrag(min(max(startValue + delta, 0), total))
+                    }
+                    .onEnded { drag in
+                        let delta = Double(drag.translation.width / max(geo.size.width, 1)) * total
+                        // A plain tap jumps to that point.
+                        let target = abs(drag.translation.width) < 2
+                            ? Double(drag.location.x / max(geo.size.width, 1)) * total
+                            : startValue + delta
+                        dragging = false
+                        onEnd(min(max(target, 0), total))
+                    }
+            )
+            .animation(.spring(duration: 0.25), value: dragging)
+        }
+        .frame(height: 28)
+        .sensoryFeedback(.impact(weight: .light), trigger: dragging)
+        .environment(\.layoutDirection, .leftToRight)
     }
 }

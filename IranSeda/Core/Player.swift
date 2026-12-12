@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor
 final class Player: ObservableObject {
     static let shared = Player()
-    static let speeds: [Float] = [0.75, 1, 1.25, 1.5, 2]
+    static let speeds: [Float] = [0.75, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2]
 
     @Published private(set) var album: PlayerDetail?
     /// What was opened to start this playback (a book, a station…), for "now playing" marks in lists.
@@ -120,7 +120,8 @@ final class Player: ObservableObject {
         isPlaying = false
         isBuffering = false
         failure = isLive ? "پخش زنده این شبکه در دسترس نیست." : "پخش این فایل ممکن نشد."
-        if let message, !message.isEmpty { failure = (failure ?? "") + "\n" + message }
+        // The system's own error text is English (iOS has no Persian), so it is not shown.
+        _ = message
         updateNowPlaying()
     }
 

@@ -45,7 +45,8 @@ struct HomeView: View {
 
                 if !national.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "رادیو زنده", more: "همه") { RadioView() }
+                        // "All" goes to the Radio tab rather than a second station list inside Home.
+                        SectionHeader(title: "رادیو زنده", more: "همه", action: { nav.tab = .radio }) { EmptyView() }
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 16) {
                                 ForEach(national) { channel in
@@ -239,9 +240,9 @@ struct SavedCard: View {
 
     static func pageLabel(_ kind: SavedItem.Kind) -> String {
         switch kind {
-        case .channel: return "رفتن به صفحهٔ شبکه"
-        case .home: return "رفتن به صفحهٔ سریال"
-        case .detail, .play: return "رفتن به صفحهٔ کتاب یا برنامه"
+        case .channel: return "صفحهٔ شبکه"
+        case .home: return "صفحهٔ سریال"
+        case .detail, .play: return "صفحهٔ کتاب"
         }
     }
 
@@ -284,11 +285,12 @@ private struct StationBubble: View {
                         // A play badge on every station says "tap plays"; it turns into the waveform when on.
                         if !on {
                             Image(systemName: "play.fill")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Color.accentColor)
-                                .frame(width: 26, height: 26)
-                                .background(Color(.secondarySystemGroupedBackground), in: Circle())
-                                .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.5), lineWidth: 1.5))
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 22, height: 22)
+                                .background(Theme.accentFill, in: Circle())
+                                .overlay(Circle().strokeBorder(Color(.systemGroupedBackground), lineWidth: 2))
+                                .offset(x: -4, y: -4)
                         } else {
                             Image(systemName: player.isPlaying ? "waveform" : "play.fill")
                                 .font(.vz(.caption2, .bold))
@@ -305,7 +307,7 @@ private struct StationBubble: View {
                 Text(channel.title.replacingOccurrences(of: "رادیو ", with: ""))
                     .font(.vz(.footnote, .semibold))
                     .lineLimit(1)
-                    .frame(minHeight: 28)
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -334,28 +336,51 @@ private struct StationBubble: View {
     }
 }
 
-/// The ring around a station that is on: steady when paused, gently breathing while on air.
+/// The ring around a station that is on: steady when paused; while on air, an eight-pointed girih
+/// star turns slowly around the logo, the app's own "on air" sign. Still under Reduce Motion.
 struct OnAirRing: View {
     let active: Bool
     let playing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var breathe = false
+    @State private var turn = false
 
     var body: some View {
-        Circle()
-            .strokeBorder(active ? Color.accentColor : .clear, lineWidth: 3)
-            .overlay {
-                if playing && !reduceMotion {
-                    Circle()
-                        .strokeBorder(Color.accentColor.opacity(breathe ? 0 : 0.5), lineWidth: 2)
-                        .scaleEffect(breathe ? 1.14 : 1)
-                        .onAppear {
-                            withAnimation(.easeOut(duration: 1.8).repeatForever(autoreverses: false)) { breathe = true }
-                        }
-                        .onDisappear { breathe = false }
-                }
+        ZStack {
+            Circle().strokeBorder(active ? Color.accentColor : .clear, lineWidth: 3)
+            if playing {
+                KhatamStar()
+                    .stroke(Color.accentColor.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+                    .scaleEffect(1.16)
+                    .rotationEffect(.degrees(turn ? 45 : 0))
+                    .onAppear {
+                        guard !reduceMotion else { return }
+                        withAnimation(.linear(duration: 12).repeatForever(autoreverses: false)) { turn = true }
+                    }
+                    .onDisappear { turn = false }
+                    .transition(.opacity)
             }
-            .allowsHitTesting(false)
+        }
+        .animation(.easeInOut(duration: 0.3), value: playing)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The eight-pointed khatam star: two overlapping squares.
+struct KhatamStar: Shape {
+    func path(in rect: CGRect) -> Path {
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        let r = min(rect.width, rect.height) / 2
+        let inner = r * 0.765
+        var p = Path()
+        for k in 0..<16 {
+            let angle = Double(k) * .pi / 8 - .pi / 2
+            let radius = k.isMultiple(of: 2) ? r : inner
+            let point = CGPoint(x: c.x + radius * CGFloat(cos(angle)), y: c.y + radius * CGFloat(sin(angle)))
+            if k == 0 { p.move(to: point) } else { p.addLine(to: point) }
+        }
+        p.closeSubpath()
+        return p
     }
 }
 
@@ -374,7 +399,7 @@ struct HubTile: View {
                     .background(Theme.gradient(for: hub.title, symbol: symbol), in: RoundedRectangle(cornerRadius: 12))
             } else {
                 // Collections the app has no symbol for (station sites and the like) show the service's own logo.
-                Artwork(link: hub.LogoImage, title: hub.title, symbol: "rectangle.stack.fill", fit: true)
+                Artwork(link: hub.LogoImage, title: hub.title, symbol: hub.title.contains("رادیو") ? "dot.radiowaves.left.and.right" : "rectangle.stack.fill", fit: true)
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }

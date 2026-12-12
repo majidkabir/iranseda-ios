@@ -28,6 +28,8 @@ struct IranSedaApp: App {
                 .font(.vz(.body))
                 // Bold Text changes which Vazirmatn faces are used: draw everything again.
                 .id(boldText)
+                // VoiceOver reads every label with a Persian voice (iOS has no Persian interface language to infer it from).
+                .onAppear { UIApplication.shared.accessibilityLanguage = "fa-IR" }
                 .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.boldTextStatusDidChangeNotification)) { _ in
                     boldText = UIAccessibility.isBoldTextEnabled
                 }
@@ -138,8 +140,9 @@ struct RootView: View {
                 SedaShortcuts.updateAppShortcutParameters()
             }
             .onOpenURL { url in open(url) }
+            // The player shows its own alert while it is open.
             .alert("پخش نشد", isPresented: Binding(
-                get: { linkFailure != nil || player.failure != nil },
+                get: { linkFailure != nil || (player.failure != nil && !nav.showPlayer) },
                 set: { if !$0 { linkFailure = nil; player.failure = nil } })) {
                 Button("باشه", role: .cancel) {}
             } message: {
@@ -224,7 +227,13 @@ struct RootView: View {
     }
 
     private func page<Content: View>(_ tab: RootTab, @ViewBuilder _ content: () -> Content) -> some View {
-        NavigationStack { content().modifier(PendingPageHost(tab: tab)).modifier(SoftBottomEdge()) }
+        NavigationStack {
+            content()
+                .modifier(PendingPageHost(tab: tab))
+                .modifier(SoftBottomEdge())
+                // Room under the last row, so nothing sits half under the mini player.
+                .contentMargins(.bottom, 16, for: .scrollContent)
+        }
             .modifier(LegacyMiniPlayer(namespace: playerZoom))
     }
 

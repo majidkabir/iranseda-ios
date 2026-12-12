@@ -97,25 +97,48 @@ struct LibraryView: View {
         }
     }
 
+    /// Moves within one section, translated to places in the whole favourites list.
+    private func move(_ subset: [SavedItem], from source: IndexSet, to destination: Int) {
+        let all = library.favorites
+        let global = source.compactMap { i in all.firstIndex { $0.id == subset[i].id } }
+        let target: Int
+        if destination < subset.count {
+            target = all.firstIndex { $0.id == subset[destination].id } ?? all.count
+        } else {
+            target = (subset.last.flatMap { last in all.firstIndex { $0.id == last.id } } ?? all.count - 1) + 1
+        }
+        library.moveFavorites(from: IndexSet(global), to: target)
+    }
+
     @ViewBuilder private var favorites: some View {
         if library.favorites.isEmpty {
             ContentUnavailableView("هنوز چیزی اضافه نکرده‌اید", systemImage: "heart",
                                    description: Text("در صفحهٔ هر شبکه یا کتاب، قلب را بزنید تا اینجا بماند."))
         } else {
+            // Stations (tap plays) and books and series (tap opens) in their own sections.
+            let stations = library.favorites.filter { $0.kind == .channel }
+            let others = library.favorites.filter { $0.kind != .channel }
             List {
-                Section {
-                    ForEach(library.favorites) { item in
-                        SavedRow(item: item)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                // Leaves favourites only; nothing is deleted.
-                                Button { library.toggleFavorite(item) } label: { Label("برداشتن", systemImage: "heart.slash") }
-                                    .tint(.gray)
+                ForEach([FavoriteGroup(title: "شبکه‌ها", items: stations), FavoriteGroup(title: "کتاب‌ها و سریال‌ها", items: others)], id: \.title) { group in
+                    if !group.items.isEmpty {
+                        Section {
+                            ForEach(group.items) { item in
+                                SavedRow(item: item)
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                        // Leaves favourites only; nothing is deleted.
+                                        Button { library.toggleFavorite(item) } label: { Label("برداشتن", systemImage: "heart.slash") }
+                                            .tint(.gray)
+                                            .accessibilityLabel("حذف از علاقه‌مندی‌ها")
+                                    }
                             }
-                    }
-                    .onMove { library.moveFavorites(from: $0, to: $1) }
-                } footer: {
-                    if editMode.isEditing {
-                        Text("برای جابه‌جا کردن، دستگیرهٔ کنار هر ردیف را بکشید.")
+                            .onMove { move(group.items, from: $0, to: $1) }
+                        } header: {
+                            Text(group.title)
+                        } footer: {
+                            if editMode.isEditing {
+                                Text("برای جابه‌جا کردن، دستگیرهٔ کنار هر ردیف را بکشید.")
+                            }
+                        }
                     }
                 }
             }
@@ -127,7 +150,7 @@ struct LibraryView: View {
 
     @ViewBuilder private var recents: some View {
         if library.recents.isEmpty {
-            ContentUnavailableView("هنوز چیزی گوش نکرده‌اید", systemImage: "clock",
+            ContentUnavailableView("هنوز چیزی نشنیده‌اید", systemImage: "clock",
                                    description: Text("هر چه پخش کنید اینجا می‌ماند تا از همان‌جا ادامه دهید."))
         } else {
             List {
@@ -447,7 +470,7 @@ struct SettingsView: View {
                         .disabled(downloads.items.isEmpty)
                     Button("پاک کردن تاریخچهٔ شنیدن", role: .destructive) { confirmHistory = true }
                         .disabled(library.recents.isEmpty)
-                    Button("پخش همه از اول", role: .destructive) { confirmPositions = true }
+                    Button("پاک کردن جای ادامهٔ پخش", role: .destructive) { confirmPositions = true }
                 }
                 .foregroundStyle(Theme.live)
             } header: {
@@ -483,7 +506,7 @@ struct SettingsView: View {
             Button("پاک کردن", role: .destructive) { library.clearRecents() }
             Button("انصراف", role: .cancel) {}
         }
-        .confirmationDialog("همهٔ کتاب‌ها و برنامه‌ها از اول پخش شوند؟", isPresented: $confirmPositions, titleVisibility: .visible) {
+        .confirmationDialog("جای ادامهٔ همهٔ کتاب‌ها و برنامه‌ها پاک شود؟", isPresented: $confirmPositions, titleVisibility: .visible) {
             Button("پاک کردن", role: .destructive) {
                 Player.clearResumePositions()
                 Haptics.success()
@@ -502,4 +525,9 @@ private struct PageSizedSheet: ViewModifier {
             content
         }
     }
+}
+
+private struct FavoriteGroup {
+    let title: String
+    let items: [SavedItem]
 }

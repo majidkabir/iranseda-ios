@@ -67,9 +67,9 @@ struct SearchView: View {
                     NoResults(text: trimmed)
                 } else {
                     ContentUnavailableView {
-                        Label("جست‌وجو انجام نشد", systemImage: "wifi.exclamationmark")
+                        Label("اتصال برقرار نشد", systemImage: "wifi.exclamationmark")
                     } description: {
-                        Text("سرور پاسخ نداد. دوباره تلاش کنید.")
+                        Text("جست‌وجو کامل نشد؛ دوباره تلاش کنید.")
                     } actions: {
                         Button("تلاش دوباره") { retry(trimmed) }.buttonStyle(ProminentButtonStyle())
                     }
@@ -78,9 +78,23 @@ struct SearchView: View {
                 List {
                     if !stations.isEmpty {
                         Section("شبکه‌های رادیویی") {
-                            ForEach(stations) { channel in
+                            // A few stations, then a link: books and programmes should not be pushed off the screen.
+                            ForEach(stations.prefix(3)) { channel in
                                 StationRow(channel: channel) { pageFor = channel.id }
                                     .simultaneousGesture(TapGesture().onEnded { remember(trimmed) })
+                            }
+                            if stations.count > 3 {
+                                NavigationLink {
+                                    List {
+                                        ForEach(stations) { channel in StationRow(channel: channel) { pageFor = channel.id } }
+                                    }
+                                    .listStyle(.insetGrouped)
+                                    .navigationTitle("شبکه‌ها")
+                                    .navigationBarTitleDisplayMode(.inline)
+                                } label: {
+                                    Label("همهٔ " + Format.fa(stations.count) + " شبکه", systemImage: "list.bullet")
+                                        .foregroundStyle(.tint)
+                                }
                             }
                         }
                     }

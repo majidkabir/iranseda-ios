@@ -112,7 +112,7 @@ final class DownloadStore: ObservableObject {
                 // An empty message marks a download the user cancelled.
                 failure = (error as NSError).code == NSURLErrorCancelled ? "" : error.localizedDescription
             } else if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                failure = "سرور پاسخ \(http.statusCode) داد"
+                failure = "خطای سرور (" + Format.fa(http.statusCode) + ")؛ کمی بعد دوباره تلاش کنید."
             } else if response?.mimeType?.hasPrefix("text/") == true {
                 // An error page instead of audio.
                 failure = "این فایل برای دانلود در دسترس نیست"

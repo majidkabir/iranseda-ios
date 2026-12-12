@@ -114,12 +114,19 @@ struct WatchHome: View {
                     PlaySavedButton(item: last)
                 }
             }
+            // Favourite stations one tap away: playing "my station" is the main job on the wrist.
+            let stations = library.favorites.filter { $0.kind == .channel }.prefix(3)
+            if !stations.isEmpty {
+                Section("شبکه‌های من") {
+                    ForEach(Array(stations)) { item in PlaySavedButton(item: item) }
+                }
+            }
             Section {
                 NavigationLink { StationsScreen() } label: {
                     MenuLabel(title: "رادیو", symbol: "dot.radiowaves.left.and.right", color: .red)
                 }
                 NavigationLink { HubsScreen() } label: {
-                    MenuLabel(title: "کتاب و پادکست", symbol: "books.vertical.fill", color: .purple)
+                    MenuLabel(title: "مجموعه‌ها", symbol: "books.vertical.fill", color: .purple)
                 }
                 NavigationLink { SearchScreen() } label: {
                     MenuLabel(title: "جست‌وجو", symbol: "magnifyingglass", color: .blue)

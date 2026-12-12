@@ -114,11 +114,15 @@ struct DetailView: View {
                 let running = detail.items.filter { downloads.fraction(for: $0) != nil }.count
                 if running > 0 {
                     let done = detail.items.filter { downloads.isDownloaded($0) }.count
-                    Label("در حال دانلود " + Format.fa(done + 1) + " از " + Format.fa(done + running), systemImage: "arrow.down.circle.dotted")
-                        .labelStyle(.titleAndIcon)
-                        .font(.vz(.headline))
-                        .foregroundStyle(Theme.secondaryText)
-                        .frame(maxWidth: .infinity, minHeight: 50)
+                    // A running batch can be stopped from here.
+                    Button {
+                        for track in detail.items where downloads.fraction(for: track) != nil { downloads.cancel(track) }
+                    } label: {
+                        Label("لغو دانلود (" + Format.fa(done + 1) + " از " + Format.fa(done + running) + ")", systemImage: "stop.circle")
+                            .labelStyle(.titleAndIcon)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(SoftButtonStyle())
                 } else if !downloadable.isEmpty {
                     Button {
                         Haptics.tap()
@@ -487,6 +491,13 @@ private struct EpisodeRow: View {
         .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف")
                             : (done.map { $0 >= 0.99 ? "شنیده‌شده" : ($0 > 0 ? Format.fa(Int($0 * 100)) + "٪ شنیده‌شده" : "") } ?? ""))
         .accessibilityAddTraits(.startsMediaSession)
+        .contextMenu {
+            Button {
+                Task { if on { player.toggle() } else { try? await Playback.play(link: link, source: saved) } }
+            } label: {
+                Label(on && player.isPlaying ? "مکث" : "پخش", systemImage: on && player.isPlaying ? "pause" : "play")
+            }
+        }
     }
 }
 
