@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct IranSedaApp: App {
+    @UIApplicationDelegateAdaptor(SedaAppDelegate.self) private var appDelegate
     @StateObject private var player = Player.shared
     @StateObject private var downloads = DownloadStore.shared
     @StateObject private var library = Library.shared
@@ -45,6 +46,10 @@ struct IranSedaApp: App {
                 .id(boldText)
                 // VoiceOver reads every label with a Persian voice (iOS has no Persian interface language to infer it from).
                 .onAppear { UIApplication.shared.accessibilityLanguage = "fa-IR" }
+                // Navigation titles and system controls take the new text size too.
+                .onReceive(NotificationCenter.default.publisher(for: UIContentSizeCategory.didChangeNotification)) { _ in
+                    Typography.apply()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.boldTextStatusDidChangeNotification)) { _ in
                     Typography.apply()
                     boldText = UIAccessibility.isBoldTextEnabled
@@ -261,8 +266,8 @@ struct RootView: View {
             content()
                 .modifier(PendingPageHost(tab: tab))
                 .modifier(SoftBottomEdge())
-                // Room under the last row, so nothing sits half under the mini player.
-                .contentMargins(.bottom, 16, for: .scrollContent)
+                // Room under the last row, so nothing rests under the mini player.
+                .contentMargins(.bottom, player.album == nil ? 16 : 72, for: .scrollContent)
         }
             .modifier(LegacyMiniPlayer(namespace: playerZoom, tab: tab))
     }
@@ -375,6 +380,19 @@ private struct PlayerPresentation: ViewModifier {
                 .navigationTransition(.zoom(sourceID: sourceID, in: namespace))
         } else {
             content
+        }
+    }
+}
+
+/// Wakes for downloads that finished while the app was closed, so they are saved and listed.
+final class SedaAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        guard identifier == DownloadStore.sessionID else { completionHandler(); return }
+        Task { @MainActor in
+            DownloadStore.backgroundCompletion = completionHandler
+            _ = DownloadStore.shared
+            _ = DownloadStore.session
         }
     }
 }

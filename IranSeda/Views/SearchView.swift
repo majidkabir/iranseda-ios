@@ -78,7 +78,7 @@ struct SearchView: View {
             } else {
                 List {
                     if !stations.isEmpty {
-                        Section("شبکه‌های رادیویی") {
+                        Section(header: ListHeader(text: "شبکه‌های رادیویی")) {
                             // A few stations, then a link: books and programmes should not be pushed off the screen.
                             ForEach(stations.prefix(3)) { channel in
                                 StationRow(channel: channel) { pageFor = channel.id }
@@ -99,7 +99,7 @@ struct SearchView: View {
                         }
                     }
                     ForEach(found) { hub in
-                        Section(hub.title) {
+                        Section(header: ListHeader(text: hub.title)) {
                             ForEach(Array(hub.boxes.prefix(preview).enumerated()), id: \.offset) { _, box in
                                 NavigationLink {
                                     // Opening a result counts as using the search: remember it then.

@@ -19,6 +19,8 @@ struct LibraryView: View {
     @State private var editMode: EditMode = .inactive
     @State private var confirmClear = false
     @State private var pendingDelete: DownloadedItem?
+    /// A station page opened from a favourite's (i): pushed from the list, not from inside a row.
+    @State private var openSaved: SavedItem?
 
     init() {
         let start: Part
@@ -39,7 +41,7 @@ struct LibraryView: View {
                          ? part.rawValue + " (" + Format.fa(downloads.active.count) + ")" : part.rawValue).tag(part)
                 }
             }
-            .pickerStyle(.segmented)
+            .modifier(SegmentedOrMenu())
             .padding(.horizontal, Theme.gutter)
             .padding(.vertical, 8)
             .readableFrame(600)
@@ -82,6 +84,7 @@ struct LibraryView: View {
         .adaptiveLargeTitle()
         // iPhone pushes Settings; iPad shows it as a form sheet, as system apps do.
         .navigationDestination(isPresented: Binding(get: { showSettings && sizeClass != .regular }, set: { showSettings = $0 })) { SettingsView() }
+        .navigationDestination(item: $openSaved) { SavedItemDestination(item: $0) }
         .sheet(isPresented: Binding(get: { showSettings && sizeClass == .regular }, set: { showSettings = $0 })) {
             NavigationStack {
                 SettingsView()
@@ -131,8 +134,9 @@ struct LibraryView: View {
                     if !group.items.isEmpty {
                         Section {
                             ForEach(group.items) { item in
-                                SavedRow(item: item)
-                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                SavedRow(item: item, openPage: { openSaved = item })
+                                    // No full swipe: in a list you reorder, a favourite should not vanish by accident.
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                         // Leaves favourites only; nothing is deleted.
                                         Button { library.toggleFavorite(item) } label: { Label("برداشتن", systemImage: "heart.slash") }
                                             .tint(.gray)
@@ -141,7 +145,7 @@ struct LibraryView: View {
                             }
                             .onMove { move(group.items, from: $0, to: $1) }
                         } header: {
-                            Text(group.title)
+                            ListHeader(text: group.title)
                         } footer: {
                             if editMode.isEditing {
                                 Text("برای جابه‌جا کردن، دستگیرهٔ کنار هر ردیف را بکشید.")
@@ -180,11 +184,12 @@ struct LibraryView: View {
             ContentUnavailableView("دانلودی ندارید", systemImage: "arrow.down.circle",
                                    description: Text("در صفحهٔ هر کتاب یا برنامه، دکمهٔ دانلود کنار هر بخش را بزنید تا بدون اینترنت گوش کنید."))
         } else {
-            let albums = Dictionary(grouping: downloads.items, by: \.album)
+            // Each book's files in book order.
+            let albums = Dictionary(grouping: downloads.items, by: \.album).mapValues { $0.sorted { ($0.trackIndex ?? .max) < ($1.trackIndex ?? .max) } }
             let order = downloads.items.map(\.album).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
             List {
                 if !active.isEmpty {
-                    Section("در حال دانلود") {
+                    Section(header: ListHeader(text: "در حال دانلود")) {
                         ForEach(active) { item in
                             let fraction = downloads.progress[item.id] ?? 0
                             HStack(spacing: 12) {
@@ -194,7 +199,7 @@ struct LibraryView: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 10))
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(item.title).font(.vz(.body, .medium)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                                        Text(Format.fa(Int(fraction * 100)) + "٪").font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
+                                        Text(Format.percent(fraction)).font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
                                     }
                                     Spacer(minLength: 0)
                                 }
@@ -219,7 +224,7 @@ struct LibraryView: View {
                                 }
                         }
                     } header: {
-                        Text(album)
+                        ListHeader(text: album)
                     }
                 }
                 Section {
@@ -236,7 +241,7 @@ struct LibraryView: View {
     /// Plays a saved file, with the other downloaded files of the same album queued around it.
     @MainActor private func play(_ item: DownloadedItem) {
         Haptics.tap()
-        let album = downloads.items.filter { $0.album == item.album }
+        let album = downloads.items.filter { $0.album == item.album }.sorted { ($0.trackIndex ?? .max) < ($1.trackIndex ?? .max) }
         let tracks: [[String: String]] = album.map {
             ["name": $0.title, "duration": $0.durationMs, "FileID": $0.id, "playUrl": downloads.fileURL(for: $0).absoluteString]
         }
@@ -288,7 +293,7 @@ private struct SavedRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let item: SavedItem
     @EnvironmentObject private var player: Player
-    @State private var openPage = false
+    let openPage: () -> Void
     /// For a station: what is on air now, as in Radio and Search (the section already says "stations").
     @State private var onAir = ""
 
@@ -319,9 +324,9 @@ private struct SavedRow: View {
                 .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : kindLabel)
                 .accessibilityHint(on && player.isPlaying ? "پخش را متوقف می‌کند" : "پخش زنده را شروع می‌کند")
                 .accessibilityAddTraits(.startsMediaSession)
-                .accessibilityAction(named: "صفحهٔ شبکه") { openPage = true }
+                .accessibilityAction(named: "صفحهٔ شبکه", openPage)
 
-                Button { openPage = true } label: {
+                Button(action: openPage) {
                     Image(systemName: "info.circle").font(.title3).foregroundStyle(Theme.secondaryText)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
@@ -330,9 +335,8 @@ private struct SavedRow: View {
                 .accessibilityLabel("صفحهٔ " + item.title)
             }
             .contextMenu {
-                Button { openPage = true } label: { Label("صفحهٔ شبکه", systemImage: "info.circle") }
+                Button(action: openPage) { Label("صفحهٔ شبکه", systemImage: "info.circle") }
             }
-            .navigationDestination(isPresented: $openPage) { SavedItemDestination(item: item) }
             .task { onAir = await OnAir.name(for: item) }
         } else {
             NavigationLink { SavedItemDestination(item: item) } label: { rowContent }
@@ -408,7 +412,7 @@ private struct HistoryRow: View {
         if player.isOn(item) { return player.isPlaying ? "در حال پخش" : "متوقف" }
         let heard: String
         if let done, done >= 0.99 { heard = "شنیده‌شده" }
-        else if let done, done > 0 { heard = Format.fa(Int(done * 100)) + "٪ شنیده‌شده" }
+        else if let done, done > 0 { heard = Format.percent(done) + " شنیده‌شده" }
         else { heard = "" }
         return [meta, heard].filter { !$0.isEmpty }.joined(separator: "، ")
     }
@@ -460,18 +464,18 @@ struct SettingsView: View {
                     ForEach(Player.speeds, id: \.self) { Text(NowPlayingView.speedLabel($0)).tag($0) }
                 }
             } header: {
-                Text("پخش")
+                ListHeader(text: "پخش")
             } footer: {
                 Text("سرعت پیش‌فرض همهٔ پخش‌ها؛ در پخش‌کننده هم می‌توانید آن را عوض کنید.")
             }
 
             Section {
-                Toggle("دانلود فقط با Wi‑Fi", isOn: $wifiOnly)
+                Toggle("دانلود فقط با وای‌فای", isOn: $wifiOnly)
                 LabeledContent("فضای دانلودها", value: Format.bytes(downloads.totalBytes))
             } header: {
-                Text("دانلود")
+                ListHeader(text: "دانلود")
             } footer: {
-                Text("وقتی این گزینه روشن باشد، فقط با Wi‑Fi دانلود می‌شود و از اینترنت همراه استفاده نمی‌شود.")
+                Text("وقتی این گزینه روشن باشد، فقط با وای‌فای دانلود می‌شود و از اینترنت همراه استفاده نمی‌شود.")
             }
 
             // Once shown, the rows stay after clearing (showing ۰), rather than vanishing under the finger.
@@ -486,7 +490,7 @@ struct SettingsView: View {
                         }
                     }
                 } header: {
-                    Text("فضای دستگاه")
+                    ListHeader(text: "فضای دستگاه")
                 }
             }
 
@@ -502,7 +506,7 @@ struct SettingsView: View {
                 Button("پاک کردن محل توقف پخش", role: .destructive) { confirmPositions = true }
                     .foregroundStyle(Theme.live)
             } header: {
-                Text("پاک کردن داده‌ها")
+                ListHeader(text: "پاک کردن داده‌ها")
             } footer: {
                 Text("علاقه‌مندی‌ها، تاریخچه و محل توقف پخش از راه iCloud میان آیفون، آی‌پد و اپل واچ شما همگام می‌شوند. دانلودها فقط روی همین دستگاه‌اند.")
             }
@@ -514,7 +518,7 @@ struct SettingsView: View {
                     Label("کد برنامه در گیت‌هاب", systemImage: "chevron.left.forwardslash.chevron.right")
                 }
             } header: {
-                Text("درباره")
+                ListHeader(text: "درباره")
             } footer: {
                 Text("این برنامه (\u{2068}Seda+\u{2069}) غیررسمی و متن‌باز است. صداها و تصویرها از سرویس عمومی ایران‌صدا می‌آیند و از آنِ صاحبانشان‌اند.")
             }

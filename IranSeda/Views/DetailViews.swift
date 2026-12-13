@@ -43,11 +43,11 @@ struct DetailView: View {
                         TrackRow(detail: detail, index: index, track: track, source: saved)
                     }
                 } header: {
-                    Text(Format.fa(detail.items.count) + " بخش")
+                    ListHeader(text: Format.fa(detail.items.count) + " بخش")
                 }
 
                 if !detail.related.isEmpty {
-                    Section("مرتبط") {
+                    Section(header: ListHeader(text: "مرتبط")) {
                         ForEach(Array(detail.related.enumerated()), id: \.offset) { _, item in
                             NavigationLink {
                                 LinkDestination(urlType: item.urlType.isEmpty ? "9" : item.urlType, url: item.URL, title: item.title)
@@ -165,7 +165,7 @@ struct DetailView: View {
     private func remaining(_ track: Track) -> String {
         let total = (Double(track.duration) ?? 0) / 1000
         guard total > 0, let heard = player.resumePosition(for: track) else { return "" }
-        return " · " + Format.length(seconds: max(total - heard, 0)) + " مانده"
+        return "، " + Format.length(seconds: max(total - heard, 0)) + " مانده"
     }
 
     /// Where "play" starts: the first real part, skipping a sample clip at the top.
@@ -356,6 +356,7 @@ private struct LatestEpisodes: View {
     let tab: LinkTab
     let seriesName: String
     @EnvironmentObject private var nav: AppNav
+    @EnvironmentObject private var player: Player
     private struct Row {
         var title: String
         var subtitle: String
@@ -378,14 +379,18 @@ private struct LatestEpisodes: View {
                 return (Player.progress(for: item) ?? 0) > 0 && (Player.progress(for: item) ?? 0) < 0.99
             }
             let target = started ?? first
+            let targetItem = SavedItem(kind: target.play ? .play : .detail, url: target.link, title: target.title, subtitle: seriesName, image: "")
+            // Already loaded in the player: the button pauses or resumes it instead of reloading.
+            let on = player.isOn(targetItem)
             Section {
                 AsyncButton {
-                    let saved = SavedItem(kind: target.play ? .play : .detail, url: target.link, title: target.title, subtitle: seriesName, image: "")
-                    try await Playback.play(saved: saved)
+                    if on { player.toggle() } else { try await Playback.play(saved: targetItem) }
                 } label: {
                     // Says what it does; which episode is named in the line under it.
-                    Label(started != nil ? "ادامهٔ شنیدن" : (tab.type == "1" ? "پخش تازه‌ترین قسمت" : "شروع شنیدن"), systemImage: "play.fill")
+                    Label(on ? (player.isPlaying ? "مکث" : "ادامه") : (started != nil ? "ادامه" : (tab.type == "1" ? "پخش تازه‌ترین قسمت" : "شروع شنیدن")),
+                          systemImage: on && player.isPlaying ? "pause.fill" : "play.fill")
                         .labelStyle(.titleAndIcon)
+                        .contentTransition(.symbolEffect(.replace))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
                 }
@@ -395,7 +400,8 @@ private struct LatestEpisodes: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                Text((started != nil ? "ادامه از «" : (tab.type == "1" ? "تازه‌ترین قسمت: «" : "نخستین قسمت: «")) + target.title + "»")
+                Text((on ? "در حال پخش: «" : (started != nil ? "قسمت «" : (tab.type == "1" ? "تازه‌ترین قسمت: «" : "نخستین قسمت: «"))) + target.title + "»"
+                     + (started != nil && !on ? "، " + Format.percent(Player.progress(for: targetItem) ?? 0) + " شنیده‌شده" : ""))
                     .font(.vz(.footnote))
                     .foregroundStyle(Theme.secondaryText)
                     .lineLimit(1)
@@ -421,12 +427,27 @@ private struct LatestEpisodes: View {
                         // An episode page: its picture, title and how far you got, like a book in Search.
                         let item = SavedItem(kind: .detail, url: row.link, title: row.title, subtitle: seriesName, image: row.image)
                         let done = Player.progress(for: item)
+                        let playing = player.isOn(item)
                         HStack(spacing: 12) {
                             Artwork(link: row.image, title: "", symbol: "headphones")
                                 .frame(width: 48, height: 48)
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(alignment: .bottomLeading) {
+                                    // The episode on air in the player, marked as in every list.
+                                    if playing {
+                                        Image(systemName: "waveform")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .waving(player.isPlaying)
+                                            .foregroundStyle(.white)
+                                            .frame(width: 22, height: 22)
+                                            .background(Theme.accentFill, in: Circle())
+                                            .offset(x: -4, y: 4)
+                                            .accessibilityHidden(true)
+                                    }
+                                }
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(row.title).font(.vz(.body, .medium)).lineLimit(2)
+                                Text(row.title).font(.vz(.body, playing ? .semibold : .medium)).lineLimit(2)
+                                    .foregroundStyle(playing ? Color.accentColor : Color.primary)
                                 if let done, done >= 0.99 {
                                     Label("شنیده‌شده", systemImage: "checkmark.circle.fill")
                                         .font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
@@ -456,7 +477,7 @@ private struct LatestEpisodes: View {
                 }
             }
         } header: {
-            Text(tab.title)
+            ListHeader(text: tab.title)
         }
         .task {
             guard !loaded else { return }
@@ -493,9 +514,16 @@ private struct EpisodeRow: View {
         } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.vz(.body, on ? .semibold : .medium))
-                        .foregroundStyle(on ? Color.accentColor : Color.primary)
+                    HStack(spacing: 6) {
+                        // Not heard yet: a small dot, as in Podcasts.
+                        if done == nil && !on {
+                            Circle().fill(Color.accentColor).frame(width: 7, height: 7)
+                                .accessibilityHidden(true)
+                        }
+                        Text(title)
+                            .font(.vz(.body, on ? .semibold : .medium))
+                            .foregroundStyle(on ? Color.accentColor : Color.primary)
+                    }
                     let started = (done ?? 0) > 0 && (done ?? 0) < 0.99
                     let caption = started && length > 0
                         ? Format.length(seconds: length * (1 - (done ?? 0))) + " مانده"
@@ -520,7 +548,7 @@ private struct EpisodeRow: View {
         .buttonStyle(.plain)
         .disabled(link.isEmpty)
         .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف")
-                            : (done.map { $0 >= 0.99 ? "شنیده‌شده" : ($0 > 0 ? Format.fa(Int($0 * 100)) + "٪ شنیده‌شده" : "") } ?? ""))
+                            : (done.map { $0 >= 0.99 ? "شنیده‌شده" : ($0 > 0 ? Format.percent($0) + " شنیده‌شده" : "") } ?? "شنیده‌نشده"))
         .accessibilityAddTraits(.startsMediaSession)
         .contextMenu {
             Button {

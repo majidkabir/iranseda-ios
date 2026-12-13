@@ -12,6 +12,7 @@ struct HomeView: View {
     @State private var hubs: [Hub]?
     @State private var channels: [Channel]?
     @State private var failed = false
+    @Environment(\.dynamicTypeSize) private var homeTypeSize
 
     var body: some View {
         // Only things you can go on with: books and episodes you started and did not finish.
@@ -49,6 +50,19 @@ struct HomeView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         // "All" goes to the Radio tab rather than a second station list inside Home.
                         SectionHeader(title: "رادیو زنده", more: "همه", action: { nav.tab = .radio }, hint: "به زبانهٔ رادیو می‌رود") { EmptyView() }
+                        if homeTypeSize.isAccessibilitySize {
+                            // Largest text: names in full, as rows (circles would cut them to "…").
+                            VStack(spacing: 0) {
+                                ForEach(Array(national.prefix(5).enumerated()), id: \.element.id) { i, channel in
+                                    if i > 0 { Divider() }
+                                    StationRow(channel: channel) { openChannel = channel.id }
+                                        .padding(.vertical, 6)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Theme.corner))
+                            .padding(.horizontal, Theme.gutter)
+                        } else {
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 16) {
                                 ForEach(national) { channel in
@@ -57,6 +71,7 @@ struct HomeView: View {
                             }
                             .padding(.horizontal, Theme.gutter)
                             .padding(.vertical, 2)
+                        }
                         }
                     }
                 }
@@ -114,9 +129,17 @@ struct HubGrid: View {
         // One column at the largest text sizes, so tiles keep one height and names stay whole.
         let columns = typeSize.isAccessibilitySize ? [GridItem(.flexible())]
             : [GridItem(.adaptive(minimum: sizeClass == .regular ? 220 : 150), spacing: 12)]
-        LazyVGrid(columns: columns, spacing: 12) {
-            ForEach(hubs) { hub in
-                NavigationLink { HubView(hub: hub) } label: { HubTile(hub: hub) }
+        // On a phone, an odd last tile takes the full width instead of sitting alone in its row.
+        let pairs = sizeClass != .regular && !typeSize.isAccessibilitySize && hubs.count % 2 == 1
+        VStack(spacing: 12) {
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(pairs ? Array(hubs.dropLast()) : hubs) { hub in
+                    NavigationLink { HubView(hub: hub) } label: { HubTile(hub: hub) }
+                        .buttonStyle(.plain)
+                }
+            }
+            if pairs, let last = hubs.last {
+                NavigationLink { HubView(hub: last) } label: { HubTile(hub: last) }
                     .buttonStyle(.plain)
             }
         }
@@ -254,9 +277,9 @@ struct SavedCard: View {
 
     private var caption: String {
         // One format on every card (the shelf title already says "continue"): part, then how much is heard.
-        let heard = Player.progress(for: item).flatMap { $0 > 0.01 ? Format.fa(Int($0 * 100)) + "٪ شنیده‌شده" : nil }
+        let heard = Player.progress(for: item).flatMap { $0 > 0.01 ? Format.percent($0) + " شنیده‌شده" : nil }
         if let index = Player.resumeIndex(for: item), index > 0 {
-            return ["بخش " + Format.fa(index + 1), heard].compactMap { $0 }.joined(separator: " · ")
+            return ["بخش " + Format.fa(index + 1), heard].compactMap { $0 }.joined(separator: "، ")
         }
         return heard ?? item.subtitle
     }
@@ -289,23 +312,16 @@ private struct StationBubble: View {
                     .overlay(alignment: .bottomLeading) {
                         // A play badge on every station says "tap plays"; it turns into the waveform when on.
                         // Same corner as the continue cards' play disc.
-                        if !on {
-                            Image(systemName: "play.fill")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 26, height: 26)
-                                .background(Theme.accentFill, in: Circle())
-                                .overlay(Circle().strokeBorder(Color(.systemGroupedBackground), lineWidth: 2))
-                                .offset(x: 4, y: -4)
-                        } else {
-                            Image(systemName: player.isPlaying ? "waveform" : "play.fill")
-                                .font(.vz(.caption2, .bold))
-                                .waving(player.isPlaying)
-                                .foregroundStyle(.white)
-                                .frame(width: 26, height: 26)
-                                .background(Theme.accentFill, in: Circle())
-                                .overlay(Circle().strokeBorder(Color(.systemGroupedBackground), lineWidth: 2))
-                        }
+                        // One badge that changes in place: play when off, a moving waveform when on air.
+                        Image(systemName: on && player.isPlaying ? "waveform" : "play.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .waving(on && player.isPlaying)
+                            .foregroundStyle(.white)
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 26, height: 26)
+                            .background(Theme.accentFill, in: Circle())
+                            .overlay(Circle().strokeBorder(Color(.systemGroupedBackground), lineWidth: 2))
+                            .offset(x: 4, y: -4)
                     }
             }
             .buttonStyle(.plain)
@@ -405,19 +421,19 @@ struct HubTile: View {
                     .background(Theme.gradient(for: hub.title, symbol: symbol), in: RoundedRectangle(cornerRadius: 12))
             } else {
                 // Collections the app has no symbol for (station sites and the like) show the service's own logo.
-                Artwork(link: hub.LogoImage, title: hub.title, symbol: hub.title.contains("رادیو") ? "dot.radiowaves.left.and.right" : "rectangle.stack.fill", fit: true)
+                Artwork(link: hub.LogoImage, title: hub.title, symbol: hub.title.contains("رادیو") ? "dot.radiowaves.left.and.right" : "square.stack.3d.up.fill", fit: true)
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            // One line at normal sizes, so every tile in a row keeps one height.
+            // Up to two lines, never cut; tiles in a row stretch to one height.
             Text(hub.title)
                 .font(.vz(.body, .semibold))
-                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                .minimumScaleFactor(0.75)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 68, maxHeight: .infinity, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Theme.corner))
         .contentShape(RoundedRectangle(cornerRadius: Theme.corner))
     }
@@ -454,10 +470,14 @@ struct HubView: View {
                 // whenever the tabs were wide enough to scroll.
                 FeedView(url: current.FeedAddress, header: tabs.count > 1 ? AnyView(tabRow(current: current)) : nil)
                     .id(current.id)
+                    .transition(.opacity)
             } else {
                 ContentUnavailableView("چیزی برای نمایش نیست", systemImage: "tray")
             }
         }
+        // A soft crossfade between tabs, and a selection tick.
+        .animation(.easeInOut(duration: 0.2), value: selected)
+        .sensoryFeedback(.selection, trigger: selected)
         .navigationTitle(hub.title)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -468,8 +488,10 @@ struct HubView: View {
     }
 
     private func tabRow(current: HubTab) -> some View {
+        // The row is rebuilt with each tab's feed: it opens scrolled to the chosen tab, so the pill stays in sight.
+        ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 8) {
+            HStack(spacing: 8) {
                 ForEach(tabs) { tab in
                     let on = tab.id == current.id
                     Button {
@@ -487,9 +509,12 @@ struct HubView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityValue(on ? "انتخاب‌شده" : "")
+                    .id(tab.id)
                 }
             }
             .padding(.horizontal, Theme.gutter)
+        }
+        .onAppear { proxy.scrollTo(current.id, anchor: .center) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(hub.title)
@@ -591,6 +616,8 @@ private struct FeedContent: View {
             .padding(.vertical, 12)
             .readableFrame(960)
         }
+        // The same grouped grey as Home and the other pages.
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .swipeHost()
         .task(id: containers.count) { await preloadBanners() }
     }
@@ -782,7 +809,8 @@ private struct BoxRow: View {
 struct SoftBottomEdge: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {
-            content.scrollEdgeEffectStyle(.soft, for: .bottom)
+            // A hard edge: rows never show through the mini player as ghost text.
+            content.scrollEdgeEffectStyle(.hard, for: .bottom)
         } else {
             content
         }

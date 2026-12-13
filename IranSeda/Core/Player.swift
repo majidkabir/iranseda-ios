@@ -224,6 +224,8 @@ final class Player: ObservableObject {
             }
         }
         pausedAt = nil
+        // Start at the chosen speed, with no blip at 1× first.
+        av.defaultRate = isLive ? 1 : rate
         av.play()
         if !isLive { av.rate = rate }
         isPlaying = true
@@ -327,7 +329,7 @@ final class Player: ObservableObject {
         if hasNext {
             start(index: index + 1)
         } else {
-            if let source, !isLive, !Demo.isOn { ResumeSync.set(1.0, forKey: Self.progressKey(source)) }
+            if let source, !isLive, !Demo.isOn, !isPartialQueue { ResumeSync.set(1.0, forKey: Self.progressKey(source)) }
             isPlaying = false
             updateNowPlaying()
             // The end of a book is a moment: a soft beat and a word for VoiceOver.
@@ -410,15 +412,19 @@ final class Player: ObservableObject {
         guard let track, !isLive, position > 0, !Demo.isOn else { return }
         ResumeSync.set(position, forKey: resumeKey(track))
         lastSaved = position
-        if let source, let album, duration > 0, !album.items.isEmpty {
+        if let source, let album, duration > 0, !album.items.isEmpty, !isPartialQueue {
             let done = (Double(index) + min(position / duration, 1)) / Double(album.items.count)
             ResumeSync.set(done, forKey: Self.progressKey(source))
         }
         saveTrackIndex()
     }
 
+    /// Played from Downloads: only some parts of the book are queued, so part numbers and
+    /// book progress would be wrong. Each file still keeps its own position.
+    private var isPartialQueue: Bool { album?.itemid.hasPrefix("download-") ?? false }
+
     private func saveTrackIndex() {
-        guard let source, !isLive, !Demo.isOn else { return }
+        guard let source, !isLive, !Demo.isOn, !isPartialQueue else { return }
         ResumeSync.set(Double(index + 1), forKey: Self.trackKey(source))
     }
 

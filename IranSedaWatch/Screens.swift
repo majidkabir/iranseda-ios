@@ -137,7 +137,7 @@ struct StationsScreen: View {
 }
 
 /// Tap plays the station live; swipe for its page or to keep it as a favourite.
-private struct StationRow: View {
+struct StationRow: View {
     let channel: Channel
     let openPage: () -> Void
     @EnvironmentObject private var player: Player
@@ -196,6 +196,7 @@ struct ChannelLoader: View {
 struct ChannelScreen: View {
     let channel: Channel
     @EnvironmentObject private var nav: WatchNav
+    @EnvironmentObject private var player: Player
 
     var body: some View {
         let tabs = channel.tabs.filter { !$0.feedAddress.isEmpty }
@@ -213,10 +214,12 @@ struct ChannelScreen: View {
                     }
                     .padding(.vertical, 4)
                     .frame(minHeight: 44)
+                    // Already on air: open the player instead of reconnecting the stream.
+                    let on = player.isOn(channel: channel.id)
                     AsyncButton {
-                        try await nav.play { try await Playback.playLive(channel) }
+                        if on { nav.showPlayer = true } else { try await nav.play { try await Playback.playLive(channel) } }
                     } label: {
-                        Label("پخش زنده", systemImage: "play.fill").font(.vz(.headline))
+                        Label(on ? "در حال پخش" : "پخش زنده", systemImage: on ? "waveform" : "play.fill").font(.vz(.headline))
                     }
                     .listItemTint(Theme.accentFill)
                 }
@@ -375,7 +378,7 @@ struct HubsScreen: View {
                 }
             }
         }
-        .navigationTitle("کتاب و پادکست")
+        .watchTitle("کتاب‌ها")
         .nowPlayingButton()
     }
 }
@@ -741,6 +744,10 @@ struct SeriesScreen: View {
                     }
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
+                    // The series' one main action, as on iPhone: go on with a started episode, else the newest.
+                    if let episodes = tabs.first(where: { $0.type == "1" }) ?? tabs.first(where: { $0.type == "6" }) {
+                        WatchSeriesPlay(tab: episodes, seriesName: name)
+                    }
                 }
                 Section {
                     ForEach(tabs) { tab in
@@ -825,6 +832,7 @@ struct EpisodesScreen: View {
 struct SearchScreen: View {
     @StateObject private var model = SearchModel()
     @State private var query: String
+    @State private var stationPage: String?
 
     init(initialQuery: String = "") {
         _query = State(initialValue: initialQuery)
@@ -835,16 +843,6 @@ struct SearchScreen: View {
         let stations = model.matchingChannels(trimmed)
         let found = model.hubs.filter { !$0.boxes.isEmpty }
         List {
-            // A search field that looks like one: the magnifier on the reading side.
-            HStack(spacing: 6) {
-                TextField("کتاب، راوی، شبکه…", text: $query)
-                    .multilineTextAlignment(.trailing)
-                    .submitLabel(.search)
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            }
-            .environment(\.layoutDirection, .leftToRight)
             if trimmed.count < 2 {
                 Text("نام کتاب، راوی، برنامه یا شبکه را بگویید یا بنویسید.")
                     .font(.vz(.footnote))
@@ -853,12 +851,8 @@ struct SearchScreen: View {
             }
             if !stations.isEmpty {
                 Section(header: WatchHeader(text: "شبکه‌ها")) {
-                    ForEach(stations) { channel in
-                        NavigationLink { ChannelScreen(channel: channel) } label: {
-                            ItemRow(image: channel.logo, title: channel.title, subtitle: channel.name,
-                                    symbol: "dot.radiowaves.left.and.right", round: true)
-                        }
-                    }
+                    // A station plays on tap here too, as in Radio; swipe for its page.
+                    ForEach(stations) { channel in StationRow(channel: channel) { stationPage = channel.id } }
                 }
             }
             ForEach(found) { hub in
@@ -890,6 +884,11 @@ struct SearchScreen: View {
             } else if trimmed.count >= 2, model.searched == trimmed, found.isEmpty, stations.isEmpty {
                 ContentUnavailableView("نتیجه‌ای برای «" + trimmed + "» پیدا نشد", systemImage: "magnifyingglass")
             }
+        }
+        // The system search field: dictation and Scribble, drawn as one clean field.
+        .searchable(text: $query, prompt: "کتاب، راوی، شبکه")
+        .navigationDestination(item: $stationPage) { id in
+            if let channel = stations.first(where: { $0.id == id }) { ChannelScreen(channel: channel) }
         }
         .navigationTitle("جست‌وجو")
         .nowPlayingButton()
@@ -1085,10 +1084,50 @@ private struct NowPlayingButton: ViewModifier {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { nav.showPlayer = true } label: {
                         Image(systemName: "waveform")
-                            .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                            .waving(player.isPlaying)
                     }
                     .accessibilityLabel("در حال پخش: " + Format.dropLiveTag(player.title))
                 }
+            }
+        }
+    }
+}
+
+/// A series' main button on the watch: carry on with an episode you started, otherwise play the
+/// newest (or the first) one.
+private struct WatchSeriesPlay: View {
+    let tab: LinkTab
+    let seriesName: String
+    @EnvironmentObject private var nav: WatchNav
+    @EnvironmentObject private var player: Player
+    @State private var items: [SavedItem] = []
+
+    var body: some View {
+        Group {
+            if !items.isEmpty {
+                let started = items.first { (Player.progress(for: $0) ?? 0) > 0.01 && (Player.progress(for: $0) ?? 0) < 0.99 }
+                let target = started ?? items[0]
+                let on = player.isOn(target)
+                AsyncButton {
+                    if on { nav.showPlayer = true } else { try await nav.play { try await Playback.play(saved: target) } }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(on ? "در حال پخش" : (started != nil ? "ادامه" : (tab.type == "1" ? "تازه‌ترین قسمت" : "شروع شنیدن")),
+                              systemImage: on ? "waveform" : "play.fill")
+                            .font(.vz(.headline))
+                        Text(target.title).font(.vz(.caption2)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .listItemTint(Theme.accentFill)
+                .accessibilityAddTraits(.startsMediaSession)
+            }
+        }
+        .task {
+            guard items.isEmpty else { return }
+            if tab.type == "1", let list = try? await API.get(ProgramEpisodes.self, tab.feedAddress) {
+                items = list.episodes.prefix(10).map { SavedItem(kind: .play, url: $0.PlayURL, title: $0.dateTitle, subtitle: seriesName, image: "") }
+            } else if let page = try? await API.get(FeedPage.self, tab.feedAddress) {
+                items = page.Containers.flatMap(\.boxes).prefix(10).compactMap(\.saved).filter { $0.kind != .home }
             }
         }
     }

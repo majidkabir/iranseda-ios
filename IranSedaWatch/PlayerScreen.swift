@@ -42,10 +42,15 @@ struct WatchLiveNow: View {
                         .accessibilityLabel("پیشرفت برنامه")
                         .accessibilityValue("تا " + Format.time(epochMs: next.start))
                 }
-                Text("تا " + Format.time(epochMs: next.start) + " · بعدی: " + Format.dropLiveTag(next.programname))
+                Text("تا " + Format.time(epochMs: next.start) + "، بعدی: " + Format.dropLiveTag(next.programname))
                     .font(.vz(.caption2))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
+            } else if let station = player.source?.title, !station.isEmpty {
+                // No schedule to read: say where the sound comes from instead of leaving a gap.
+                Text("پخش زنده از " + station)
+                    .font(.vz(.caption2))
+                    .foregroundStyle(.secondary)
             }
         }
         .task(id: player.source?.ref) { await load() }

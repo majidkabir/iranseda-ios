@@ -372,8 +372,15 @@ enum Format {
         guard seconds.isFinite, seconds > 0 else { return "" }
         let minutes = Int((seconds / 60).rounded())
         let h = minutes / 60, m = minutes % 60
-        if h == 0 { return fa(max(m, 1)) + " دقیقه" }
-        return m == 0 ? fa(h) + " ساعت" : fa(h) + " ساعت و " + fa(m) + " دقیقه"
+        // "یک ساعت", not "۱ ساعت": a single unit reads as a word.
+        func count(_ n: Int) -> String { n == 1 ? "یک" : fa(n) }
+        if h == 0 { return count(max(m, 1)) + " دقیقه" }
+        return m == 0 ? count(h) + " ساعت" : count(h) + " ساعت و " + count(m) + " دقیقه"
+    }
+
+    /// "۴۲٪", drawn the same way everywhere (isolated, so the sign never changes sides).
+    static func percent(_ fraction: Double) -> String {
+        "\u{2066}" + fa(Int((fraction * 100).rounded())) + "٪\u{2069}"
     }
 
     /// A length as VoiceOver should say it: "۳۰ دقیقه و ۳۶ ثانیه".

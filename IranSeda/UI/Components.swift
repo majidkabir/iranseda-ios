@@ -29,6 +29,33 @@ enum Typography {
     }
 }
 
+/// A list section title at 4.5:1 or better (the system's grey header is about 3.9:1 in light mode).
+struct ListHeader: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.vz(.subheadline, .medium))
+            .foregroundStyle(Theme.secondaryText)
+            .textCase(nil)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Segments at normal text sizes; a menu showing the current choice at the largest sizes, where
+/// segment labels could only be cut off.
+struct SegmentedOrMenu: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    func body(content: Content) -> some View {
+        if typeSize.isAccessibilitySize {
+            content.pickerStyle(.menu)
+                .font(.vz(.body, .semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            content.pickerStyle(.segmented)
+        }
+    }
+}
+
 /// On iPad, keep reading columns to a comfortable width in the middle of a scrolling list,
 /// while the list's background still runs edge to edge.
 struct ReadableWidth: ViewModifier {

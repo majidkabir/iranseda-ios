@@ -13,6 +13,8 @@ struct DownloadedItem: Codable, Identifiable {
     var bytes: Int64?
     /// The book or programme it came from, so playing a download keeps its page and heart.
     var source: SavedItem? = nil
+    /// Its place in the book, so downloads list and play in book order (not the order they finished).
+    var trackIndex: Int? = nil
 }
 
 @MainActor
@@ -29,7 +31,6 @@ final class DownloadStore: ObservableObject {
     static let wifiOnlyKey = "downloads.wifiOnly"
     private let folder: URL
     private let indexFile: URL
-    private var observations: [String: NSKeyValueObservation] = [:]
     private var tasks: [String: URLSessionDownloadTask] = [:]
 
     private init() {
@@ -54,6 +55,7 @@ final class DownloadStore: ObservableObject {
                   let saved = try? JSONDecoder().decode([DownloadedItem].self, from: data) {
             items = saved
         }
+        if !Demo.isOn { restoreRunning() }
     }
 
     static func key(for track: Track) -> String {
@@ -96,7 +98,8 @@ final class DownloadStore: ObservableObject {
             fileName: name,
             durationMs: track.duration,
             bytes: nil,
-            source: source)
+            source: source,
+            trackIndex: album.items.firstIndex { Self.key(for: $0) == key })
 
         progress[key] = 0
         active[key] = entry
@@ -104,41 +107,56 @@ final class DownloadStore: ObservableObject {
         // A setting can keep big files off the phone's data plan.
         request.allowsCellularAccess = !UserDefaults.standard.bool(forKey: Self.wifiOnlyKey)
         request.allowsExpensiveNetworkAccess = request.allowsCellularAccess
-        let task = URLSession.shared.downloadTask(with: request) { [weak self] temp, response, error in
-            // The temporary file disappears when this handler returns, so move it here.
-            var failure: String?
-            var size: Int64?
-            if let error {
-                // An empty message marks a download the user cancelled.
-                failure = (error as NSError).code == NSURLErrorCancelled ? "" : error.localizedDescription
-            } else if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                failure = "خطای سرور (" + Format.fa(http.statusCode) + ")؛ کمی بعد دوباره تلاش کنید."
-            } else if response?.mimeType?.hasPrefix("text/") == true {
-                // An error page instead of audio.
-                failure = "این فایل برای دانلود در دسترس نیست"
-            } else if let temp {
-                do {
-                    try? FileManager.default.removeItem(at: target)
-                    try FileManager.default.moveItem(at: temp, to: target)
-                    size = (try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.int64Value
-                } catch {
-                    failure = error.localizedDescription
-                }
-            } else {
-                failure = "دانلود ناموفق بود"
-            }
-            let outcome = failure
-            let bytes = size
-            Task { @MainActor in self?.finish(key: key, entry: entry, bytes: bytes, failure: outcome) }
-        }
-        observations[key] = task.progress.observe(\.fractionCompleted) { [weak self] value, _ in
-            let fraction = value.fractionCompleted
-            Task { @MainActor in
-                if self?.progress[key] != nil { self?.progress[key] = fraction }
-            }
-        }
+        // A background session: "download all" goes on when the app is closed or the phone locks.
+        let task = Self.session.downloadTask(with: request)
+        task.taskDescription = (try? JSONEncoder().encode(entry)).flatMap { String(data: $0, encoding: .utf8) }
         tasks[key] = task
         task.resume()
+    }
+
+    // MARK: Background session
+
+    nonisolated static let sessionID = (Bundle.main.bundleIdentifier ?? "com.majidkabir.iranseda") + ".downloads"
+    nonisolated(unsafe) static let session: URLSession = {
+        let config = URLSessionConfiguration.background(withIdentifier: sessionID)
+        config.sessionSendsLaunchEvents = true
+        config.isDiscretionary = false
+        // The session keeps its delegate alive.
+        return URLSession(configuration: config, delegate: DownloadDelegate(), delegateQueue: nil)
+    }()
+    /// Set by the app delegate when the system wakes the app for finished downloads.
+    static var backgroundCompletion: (() -> Void)?
+
+    /// Downloads still running from an earlier launch show again, with their progress.
+    func restoreRunning() {
+        Self.session.getAllTasks { tasks in
+            let found: [(String, DownloadedItem, URLSessionTask)] = tasks.compactMap { task in
+                guard task.state == .running || task.state == .suspended,
+                      let text = task.taskDescription, let data = text.data(using: .utf8),
+                      let entry = try? JSONDecoder().decode(DownloadedItem.self, from: data) else { return nil }
+                return (entry.id, entry, task)
+            }
+            Task { @MainActor in
+                for (key, entry, task) in found where self.active[key] == nil {
+                    self.active[key] = entry
+                    self.progress[key] = task.progress.fractionCompleted
+                    if let download = task as? URLSessionDownloadTask { self.tasks[key] = download }
+                }
+            }
+        }
+    }
+
+    fileprivate func updateProgress(key: String, fraction: Double) {
+        if progress[key] != nil { progress[key] = fraction }
+    }
+
+    fileprivate func completed(entry: DownloadedItem, bytes: Int64?, failure: String?) {
+        finish(key: entry.id, entry: entry, bytes: bytes, failure: failure)
+    }
+
+    nonisolated fileprivate static func target(for entry: DownloadedItem) -> URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return docs.appendingPathComponent("Downloads", isDirectory: true).appendingPathComponent(entry.fileName)
     }
 
     func cancel(_ track: Track) {
@@ -153,7 +171,6 @@ final class DownloadStore: ObservableObject {
     private func finish(key: String, entry: DownloadedItem, bytes: Int64?, failure: String?) {
         progress[key] = nil
         active[key] = nil
-        observations[key] = nil
         tasks[key] = nil
         if let failure {
             if !failure.isEmpty { lastError = failure }   // empty = cancelled by the user
@@ -165,7 +182,6 @@ final class DownloadStore: ObservableObject {
         items.append(done)
         save()
         // Felt even when the book page is not on screen; the last one of a batch is the one that counts.
-        if active.isEmpty { Haptics.success() }
     }
 
     func delete(_ item: DownloadedItem) {
@@ -183,5 +199,69 @@ final class DownloadStore: ObservableObject {
     private func save() {
         guard !Demo.isOn else { return }
         if let data = try? JSONEncoder().encode(items) { try? data.write(to: indexFile, options: .atomic) }
+    }
+}
+
+/// Receives the background session's events (on its own queue) and hands them to the store.
+private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    /// Outcome of the file move, kept until the task reports completion.
+    private var moved: [Int: (bytes: Int64?, failure: String?)] = [:]
+    private let lock = NSLock()
+
+    private func entry(of task: URLSessionTask) -> DownloadedItem? {
+        guard let text = task.taskDescription, let data = text.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(DownloadedItem.self, from: data)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard let entry = entry(of: downloadTask), totalBytesExpectedToWrite > 0 else { return }
+        let fraction = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        Task { @MainActor in DownloadStore.shared.updateProgress(key: entry.id, fraction: fraction) }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        // The temporary file disappears when this method returns, so move it here.
+        guard let entry = entry(of: downloadTask) else { return }
+        var failure: String?
+        var size: Int64?
+        if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            failure = "خطای سرور (" + Format.fa(http.statusCode) + ")؛ کمی بعد دوباره تلاش کنید."
+        } else if downloadTask.response?.mimeType?.hasPrefix("text/") == true {
+            // An error page instead of audio.
+            failure = "این فایل برای دانلود در دسترس نیست"
+        } else {
+            let target = DownloadStore.target(for: entry)
+            do {
+                try? FileManager.default.removeItem(at: target)
+                try FileManager.default.moveItem(at: location, to: target)
+                size = (try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.int64Value
+            } catch {
+                failure = "ذخیرهٔ فایل ممکن نشد؛ فضای دستگاه را بررسی کنید."
+            }
+        }
+        lock.lock(); moved[downloadTask.taskIdentifier] = (size, failure); lock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let entry = entry(of: task) else { return }
+        lock.lock(); let outcome = moved.removeValue(forKey: task.taskIdentifier); lock.unlock()
+        var failure = outcome?.failure
+        if let error {
+            // An empty message marks a download the user cancelled; others in Persian, not the system's English.
+            failure = (error as NSError).code == NSURLErrorCancelled ? "" : Format.message(for: error)
+        } else if outcome == nil {
+            failure = "دانلود ناموفق بود"
+        }
+        let bytes = outcome?.bytes
+        let result = failure
+        Task { @MainActor in DownloadStore.shared.completed(entry: entry, bytes: bytes, failure: result) }
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        Task { @MainActor in
+            DownloadStore.backgroundCompletion?()
+            DownloadStore.backgroundCompletion = nil
+        }
     }
 }

@@ -18,13 +18,13 @@ struct RadioView: View {
             let favorites = shown.filter { library.isFavorite(Self.saved($0)) }
             List {
                 if !favorites.isEmpty {
-                    Section("شبکه‌های من") {
+                    Section(header: ListHeader(text: "شبکه‌های من")) {
                         ForEach(favorites) { channel in StationRow(channel: channel) { pageFor = channel.id } }
                     }
                 }
                 // A favourite is listed once, under "my stations".
                 ForEach(grouped(shown.filter { !library.isFavorite(Self.saved($0)) }), id: \.name) { group in
-                    Section(group.name) {
+                    Section(header: ListHeader(text: group.name)) {
                         ForEach(group.channels) { channel in StationRow(channel: channel) { pageFor = channel.id } }
                     }
                 }
@@ -112,7 +112,11 @@ struct StationRow: View {
             // from the play disc; at the largest text sizes, a text link under the row.
             if big {
                 Button(action: openPage) {
-                    Text("صفحهٔ شبکه ›")
+                    // chevron.forward mirrors itself: it points left, onward, in right-to-left.
+                    HStack(spacing: 4) {
+                        Text("صفحهٔ شبکه")
+                        Image(systemName: "chevron.forward").font(.vz(.caption, .bold))
+                    }
                         .font(.vz(.subheadline, .semibold))
                         .foregroundStyle(Theme.accentText)
                         .frame(minHeight: 44)
@@ -184,7 +188,7 @@ struct ChannelView: View {
                 Picker("نمای شبکه", selection: Binding(get: { current?.id ?? "" }, set: { selected = $0 })) {
                     ForEach(tabs) { tab in Text(tab.type == "1" ? "اکنون" : tab.title).tag(tab.id) }
                 }
-                .pickerStyle(.segmented)
+                .modifier(SegmentedOrMenu())
                 .padding(.horizontal, Theme.gutter)
                 .padding(.vertical, 8)
                 .readableFrame(600)
@@ -216,6 +220,8 @@ struct ChannelView: View {
                 ContentUnavailableView("چیزی برای نمایش نیست", systemImage: "tray")
             }
         }
+        // One page colour across the app: the grouped grey, with cards on it.
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle(channel.title)
         // iPad's floating tab bar hides inline titles.
         .navigationBarTitleDisplayMode(sizeClass == .regular ? .large : .inline)
@@ -273,7 +279,7 @@ struct LiveTab: View {
                                 .environment(\.layoutDirection, .leftToRight)
                                 .accessibilityElement()
                                 .accessibilityLabel("پیشرفت برنامه")
-                                .accessibilityValue("از " + Format.time(epochMs: now.start) + " تا " + Format.time(epochMs: next.start) + "، " + Format.fa(Int(min(max(done, 0), 1) * 100)) + "٪")
+                                .accessibilityValue("از " + Format.time(epochMs: now.start) + " تا " + Format.time(epochMs: next.start) + "، " + Format.percent(min(max(done, 0), 1)))
                             }
                             .frame(maxWidth: 320)
                             .padding(.top, 4)
@@ -333,7 +339,7 @@ struct LiveTab: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: Theme.corner))
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Theme.corner))
                     }
                 }
                 .padding(Theme.gutter)
@@ -515,7 +521,7 @@ private struct ArchivePartView: View {
                         }
                     }
                 }
-                Section("برنامه‌های این ساعت") {
+                Section(header: ListHeader(text: "برنامه‌های این ساعت")) {
                     ForEach(Array(part.programs.enumerated()), id: \.offset) { _, program in
                         let saved = SavedItem(kind: .play, url: program.PlayUrl, title: program.progName, subtitle: "آرشیو", image: program.progCoverUrl)
                         let on = player.isOn(saved)

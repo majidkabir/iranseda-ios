@@ -108,8 +108,10 @@ struct WatchHome: View {
     var body: some View {
         List {
             if player.album != nil {
+                // Tinted with the item's own colour, as the player is, not a flat block of green.
                 Button { nav.showPlayer = true } label: { NowPlayingRow() }
-                    .listItemTint(Theme.accentFill)
+                    .listItemTint(Theme.tint(for: player.album?.displayTitle ?? "",
+                                             symbol: player.isLive ? "dot.radiowaves.left.and.right" : "headphones").opacity(0.55))
             }
             if let last = library.recents.first, player.album == nil, last.kind != .home {
                 Section(header: WatchHeader(text: "ادامهٔ شنیدن")) {
@@ -182,9 +184,12 @@ struct NowPlayingRow: View {
             Artwork(link: player.album?.cover ?? "", title: player.subtitle, symbol: player.isLive ? "dot.radiowaves.left.and.right" : "headphones")
                 .frame(width: 36, height: 36)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
+            // The book first, then the part: "نام من سرخ" over "فصل اول: من مرده‌ام".
+            let book = player.isLive ? Format.dropLiveTag(player.title) : (player.album?.displayTitle ?? player.title)
+            let part = player.isLive ? player.subtitle : (book == player.title ? player.subtitle : player.title)
             VStack(alignment: .leading, spacing: 1) {
-                Text(Format.dropLiveTag(player.title)).font(.vz(.footnote, .semibold)).lineLimit(2).minimumScaleFactor(0.85)
-                Text(player.subtitle).font(.vz(.caption2)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                Text(book).font(.vz(.footnote, .semibold)).lineLimit(2)
+                Text(part).font(.vz(.caption2)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
             }
             Spacer(minLength: 0)
             // A waveform while sound plays; a dim play sign when paused (not a pause button).

@@ -35,14 +35,30 @@ struct WatchWidgetView: View {
         Group {
             switch family {
             case .accessoryCircular:
-                ZStack {
-                    AccessoryWidgetBackground()
-                    Image(systemName: symbol).font(.vz(.title3, .semibold))
+                if entry?.isStation != true, let progress = snapshot.progress, progress > 0 {
+                    // A book: how much is heard, around its symbol (as on the iPhone Lock Screen).
+                    Gauge(value: min(max(progress, 0), 1)) {
+                        Image(systemName: symbol)
+                    } currentValueLabel: {
+                        Image(systemName: symbol).font(.vz(.body, .semibold))
+                    }
+                    .gaugeStyle(.accessoryCircularCapacity)
+                } else {
+                    ZStack {
+                        AccessoryWidgetBackground()
+                        Image(systemName: symbol).font(.vz(.title3, .semibold))
+                    }
                 }
             case .accessoryCorner:
                 Image(systemName: symbol)
                     .font(.vz(.title3, .semibold))
-                    .widgetLabel { Text(entry?.title ?? "Seda+") }
+                    .widgetLabel {
+                        if entry?.isStation != true, let progress = snapshot.progress, progress > 0 {
+                            ProgressView(value: min(max(progress, 0), 1))
+                        } else {
+                            Text(entry?.title ?? "Seda+")
+                        }
+                    }
             case .accessoryInline:
                 Label(entry?.title ?? "Seda+", systemImage: symbol)
             default:
