@@ -17,7 +17,7 @@ permissions:
 jobs:
   shots:
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen && xcodegen generate
@@ -47,6 +47,10 @@ jobs:
         run: |
           UDID=${{ steps.sim.outputs.udid }}
           BUNDLE=com.majidkabir.iranseda
+          # The simulator sometimes shuts down between steps: make sure it is up.
+          xcrun simctl boot "$UDID" 2>/dev/null || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 || true
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/IranSeda.app
           mkdir -p shots
           shoot() {
@@ -67,6 +71,7 @@ jobs:
           xcrun simctl ui "$UDID" appearance light
           xcrun simctl ui "$UDID" content_size accessibility-large
           for screen in home radio detail player search; do shoot "$screen" "xl-$screen"; done
+          xcrun simctl ui "$UDID" content_size large
           ls -la shots
       - name: Capture with the real service
         continue-on-error: true
@@ -74,6 +79,10 @@ jobs:
           UDID=${{ steps.sim.outputs.udid }}
           BUNDLE=com.majidkabir.iranseda
           mkdir -p real
+          xcrun simctl boot "$UDID" 2>/dev/null || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 || true
+          xcrun simctl ui "$UDID" appearance light
           xcrun simctl ui "$UDID" content_size large
           real() {
             xcrun simctl terminate "$UDID" $BUNDLE 2>/dev/null || true
@@ -101,7 +110,7 @@ jobs:
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" real-shots
       - name: Publish to screenshots branch
         run: |
-          for f in shots/*.png; do sips -Z 1100 "$f" >/dev/null; done
+          for f in shots/*.png; do sips -Z 1400 "$f" >/dev/null; done
           SHA=${GITHUB_SHA::7}
           mkdir /tmp/pub && cp shots/*.png /tmp/pub/
           cd /tmp/pub

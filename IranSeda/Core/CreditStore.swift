@@ -7,7 +7,20 @@ struct Credits: Codable {
     var voiceLabel = ""
 
     /// "راوی: رضا جهانی، نازنین مهیمنی", or empty when there is no voice credit.
-    var voiceLine: String { voice.isEmpty ? "" : voiceLabel + ": " + voice }
+    /// "راوی: رضا جهانی", or for several voices "راویان: رضا جهانی و ۲ نفر دیگر" (fits one line).
+    var voiceLine: String {
+        if voice.isEmpty { return "" }
+        let names = voice.components(separatedBy: "،").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard names.count > 1 else { return voiceLabel + ": " + voice }
+        let label = voiceLabel == "راوی" ? "راویان" : voiceLabel
+        let others = names.count == 2 ? "یک نفر دیگر" : Format.fa(names.count - 1) + " نفر دیگر"
+        return label + ": " + names[0] + " و " + others
+    }
+}
+
+struct CreditPair: Hashable {
+    var role: String
+    var names: String
 }
 
 extension PlayerDetail {
@@ -36,6 +49,22 @@ extension PlayerDetail {
                 out.voiceLabel = role
                 break
             }
+        }
+        return out
+    }
+
+    /// Role and names, for the item page: author, voice, translator.
+    var creditPairs: [CreditPair] {
+        let credit = credits
+        var out: [CreditPair] = []
+        if !credit.author.isEmpty { out.append(CreditPair(role: "نویسنده", names: credit.author)) }
+        if !credit.voice.isEmpty {
+            // "راویان" when there is more than one voice.
+            let many = credit.voice.contains("،") && credit.voiceLabel == "راوی"
+            out.append(CreditPair(role: many ? "راویان" : credit.voiceLabel, names: credit.voice))
+        }
+        if let translator = mainTags.first(where: { Self.clean($0.tagname).hasPrefix("ترجمه") && !$0.tagvalue.isEmpty }) {
+            out.append(CreditPair(role: "مترجم", names: Self.names(translator.tagvalue)))
         }
         return out
     }

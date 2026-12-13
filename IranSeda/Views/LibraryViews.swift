@@ -2,16 +2,23 @@ import SwiftUI
 
 /// Favourites, downloads and listening history.
 struct LibraryView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     private enum Part: String, CaseIterable {
         case favorites = "علاقه‌مندی‌ها"
         case downloads = "دانلودها"
-        case recents = "اخیر"
+        case recents = "تاریخچه"
     }
 
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var downloads: DownloadStore
     @EnvironmentObject private var player: Player
+    @EnvironmentObject private var nav: AppNav
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var part: Part
+    @State private var showSettings = Demo.screen == "settings"
+    @State private var editMode: EditMode = .inactive
+    @State private var confirmClear = false
+    @State private var pendingDelete: DownloadedItem?
 
     init() {
         let start: Part
@@ -25,12 +32,17 @@ struct LibraryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("بخش", selection: $part) {
-                ForEach(Part.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            Picker("نمای کتابخانه", selection: $part) {
+                // Downloads in progress show as a count on their own segment, not as a red badge.
+                ForEach(Part.allCases, id: \.self) { part in
+                    Text(part == .downloads && !downloads.active.isEmpty
+                         ? part.rawValue + " (" + Format.fa(downloads.active.count) + ")" : part.rawValue).tag(part)
+                }
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, Theme.gutter)
             .padding(.vertical, 8)
+            .readableFrame(600)
 
             switch part {
             case .favorites: favorites
@@ -38,73 +50,179 @@ struct LibraryView: View {
             case .recents: recents
             }
         }
+        .background(Color(.systemGroupedBackground))
         .navigationTitle("کتابخانه")
+        .toolbar {
+            if part == .favorites && library.favorites.count > 1 {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(editMode.isEditing ? "تمام" : "ویرایش") {
+                        withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+                    }
+                    .fontWeight(editMode.isEditing ? .semibold : .regular)
+                }
+            }
+            if part == .recents && !library.recents.isEmpty {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("پاک کردن", role: .destructive) { confirmClear = true }
+                        .tint(Theme.live)
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel("تنظیمات")
+            }
+        }
+        .adaptiveLargeTitle()
+        // iPhone pushes Settings; iPad shows it as a form sheet, as system apps do.
+        .navigationDestination(isPresented: Binding(get: { showSettings && sizeClass != .regular }, set: { showSettings = $0 })) { SettingsView() }
+        .sheet(isPresented: Binding(get: { showSettings && sizeClass == .regular }, set: { showSettings = $0 })) {
+            NavigationStack {
+                SettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("تمام") { showSettings = false } }
+                    }
+            }
+            .environment(\.layoutDirection, .rightToLeft)
+            .font(.vz(.body))
+            // Tall enough that the whole form shows without a cut-off footer.
+            .modifier(PageSizedSheet())
+        }
+        .confirmationDialog("این فایل از دستگاه حذف شود؟", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                            titleVisibility: .visible, presenting: pendingDelete) { item in
+            Button("حذف", role: .destructive) { downloads.delete(item) }
+            Button("انصراف", role: .cancel) {}
+        }
+        .confirmationDialog("تاریخچهٔ شنیدن پاک شود؟", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("پاک کردن", role: .destructive) { library.clearRecents() }
+            Button("انصراف", role: .cancel) {}
+        }
+    }
+
+    /// Moves within one section, translated to places in the whole favourites list.
+    private func move(_ subset: [SavedItem], from source: IndexSet, to destination: Int) {
+        let all = library.favorites
+        let global = source.compactMap { i in all.firstIndex { $0.id == subset[i].id } }
+        let target: Int
+        if destination < subset.count {
+            target = all.firstIndex { $0.id == subset[destination].id } ?? all.count
+        } else {
+            target = (subset.last.flatMap { last in all.firstIndex { $0.id == last.id } } ?? all.count - 1) + 1
+        }
+        library.moveFavorites(from: IndexSet(global), to: target)
     }
 
     @ViewBuilder private var favorites: some View {
         if library.favorites.isEmpty {
             ContentUnavailableView("هنوز چیزی اضافه نکرده‌اید", systemImage: "heart",
-                                   description: Text("با زدن قلب در صفحه هر شبکه یا کتاب، آن را اینجا نگه دارید."))
+                                   description: Text("در صفحهٔ هر شبکه یا کتاب، قلب را بزنید تا اینجا بماند."))
         } else {
+            // Stations (tap plays) and books and series (tap opens) in their own sections.
+            let stations = library.favorites.filter { $0.kind == .channel }
+            let others = library.favorites.filter { $0.kind != .channel }
             List {
-                ForEach(library.favorites) { SavedRow(item: $0) }
-                    .onDelete { library.removeFavorites(at: $0) }
-                    .onMove { library.moveFavorites(from: $0, to: $1) }
+                ForEach([FavoriteGroup(title: "شبکه‌ها", items: stations), FavoriteGroup(title: "کتاب‌ها و سریال‌ها", items: others)], id: \.title) { group in
+                    if !group.items.isEmpty {
+                        Section {
+                            ForEach(group.items) { item in
+                                SavedRow(item: item)
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                        // Leaves favourites only; nothing is deleted.
+                                        Button { library.toggleFavorite(item) } label: { Label("برداشتن", systemImage: "heart.slash") }
+                                            .tint(.gray)
+                                            .accessibilityLabel("حذف از علاقه‌مندی‌ها")
+                                    }
+                            }
+                            .onMove { move(group.items, from: $0, to: $1) }
+                        } header: {
+                            Text(group.title)
+                        } footer: {
+                            if editMode.isEditing {
+                                Text("برای جابه‌جا کردن، دستگیرهٔ کنار هر ردیف را بکشید.")
+                            }
+                        }
+                    }
+                }
             }
-            .listStyle(.plain)
+            .listStyle(.insetGrouped)
+            .environment(\.editMode, $editMode)
+            .readableWidth()
         }
     }
 
     @ViewBuilder private var recents: some View {
         if library.recents.isEmpty {
-            ContentUnavailableView("هنوز چیزی گوش نکرده‌اید", systemImage: "clock",
-                                   description: Text("هر چه پخش کنید اینجا می‌ماند تا راحت ادامه دهید."))
+            ContentUnavailableView("هنوز چیزی نشنیده‌اید", systemImage: "clock",
+                                   description: Text("هرچه پخش کنید اینجا می‌ماند تا از همان‌جا ادامه دهید."))
         } else {
             List {
-                ForEach(library.recents) { SavedRow(item: $0) }
+                Section {
+                    ForEach(library.recents) { item in
+                        HistoryRow(item: item)
+                            .deleteSwipe { library.removeRecent(item) }
+                    }
+                }
             }
-            .listStyle(.plain)
+            .listStyle(.insetGrouped)
+            .readableWidth()
         }
     }
 
     @ViewBuilder private var downloadList: some View {
-        if downloads.items.isEmpty {
+        let active = downloads.active.values.sorted { $0.title < $1.title }
+        if downloads.items.isEmpty && active.isEmpty {
             ContentUnavailableView("دانلودی ندارید", systemImage: "arrow.down.circle",
-                                   description: Text("در صفحه هر کتاب یا برنامه، فلش کنار فایل را بزنید تا بدون اینترنت گوش کنید."))
+                                   description: Text("در صفحهٔ هر کتاب یا برنامه، دکمهٔ دانلود کنار هر بخش را بزنید تا بدون اینترنت گوش کنید."))
         } else {
+            let albums = Dictionary(grouping: downloads.items, by: \.album)
+            let order = downloads.items.map(\.album).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
             List {
-                Section {
-                    ForEach(downloads.items) { item in
-                        Button { play(item) } label: {
+                if !active.isEmpty {
+                    Section("در حال دانلود") {
+                        ForEach(active) { item in
+                            let fraction = downloads.progress[item.id] ?? 0
                             HStack(spacing: 12) {
-                                Artwork(link: item.image, title: item.album, symbol: "headphones")
-                                    .frame(width: 48, height: 48)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title).font(.body.weight(.medium)).lineLimit(1)
-                                    Text([item.album, Format.duration(ms: item.durationMs), item.bytes.map(Format.bytes) ?? ""]
-                                        .filter { !$0.isEmpty }.joined(separator: " · "))
-                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                HStack(spacing: 12) {
+                                    Artwork(link: item.image, title: "", symbol: "headphones")
+                                        .frame(width: 48, height: 48)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.title).font(.vz(.body, .medium)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                                        Text(Format.fa(Int(fraction * 100)) + "٪").font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
+                                    }
+                                    Spacer(minLength: 0)
                                 }
-                                Spacer(minLength: 0)
-                                Image(systemName: "play.circle").font(.title3).foregroundStyle(.tint)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityValue("در حال دانلود، " + Format.fa(Int(fraction * 100)) + " درصد")
+                                .accessibilityAction(named: "لغو دانلود") { downloads.cancel(key: item.id) }
+                                // The same ring and stop square as on the book page.
+                                DownloadRing(fraction: fraction, title: item.title) { downloads.cancel(key: item.id) }
                             }
-                            .contentShape(Rectangle())
+                            .frame(minHeight: 52)
                         }
-                        .buttonStyle(.plain)
                     }
-                    .onDelete { offsets in
-                        for item in offsets.map({ downloads.items[$0] }) { downloads.delete(item) }
+                }
+                ForEach(order, id: \.self) { album in
+                    Section {
+                        ForEach(albums[album] ?? []) { item in
+                            Button { play(item) } label: { DownloadRow(item: item) }
+                                .buttonStyle(.plain)
+                                // A file is gone for good: no full swipe, and a question first.
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(role: .destructive) { pendingDelete = item } label: { Label("حذف", systemImage: "trash") }
+                                }
+                        }
+                    } header: {
+                        Text(album)
                     }
+                }
+                Section {
                 } footer: {
-                    Text(Format.fa(downloads.items.count) + " فایل · " + Format.bytes(downloads.totalBytes))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    Text(Format.fa(downloads.items.count) + " فایل، " + Format.bytes(downloads.totalBytes))
                         .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 8)
                 }
             }
-            .listStyle(.plain)
+            .listStyle(.insetGrouped)
+            .readableWidth()
         }
     }
 
@@ -125,35 +243,180 @@ struct LibraryView: View {
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: json),
               let detail = try? JSONDecoder().decode(PlayerDetail.self, from: data) else { return }
-        player.play(detail, at: album.firstIndex { $0.id == item.id } ?? 0)
+        player.play(detail, at: album.firstIndex { $0.id == item.id } ?? 0, source: item.source)
     }
 }
 
+private struct DownloadRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let item: DownloadedItem
+    @EnvironmentObject private var player: Player
+
+    var body: some View {
+        // The same file, whether it plays from here or from its book page.
+        let current = player.track.map { DownloadStore.key(for: $0) == item.id } ?? false
+        let meta = [Format.length(seconds: (Double(item.durationMs) ?? 0) / 1000), item.bytes.map(Format.bytes) ?? ""].filter { !$0.isEmpty }.joined(separator: "، ")
+        HStack(spacing: 12) {
+            Artwork(link: item.image, title: "", symbol: "headphones")
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title).font(.vz(.body, current ? .semibold : .regular)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                    .foregroundStyle(current ? Color.accentColor : Color.primary)
+                Text(meta).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            PlayGlyph(playing: player.isPlaying, active: current)
+        }
+        .frame(minHeight: 52)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(current ? (player.isPlaying ? "در حال پخش" : "متوقف") : meta)
+        .accessibilityAddTraits(.startsMediaSession)
+    }
+}
+
+/// A favourite: opens its page.
 private struct SavedRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let item: SavedItem
+    @EnvironmentObject private var player: Player
+    @State private var openPage = false
 
     private var kindLabel: String {
         switch item.kind {
-        case .channel: return "شبکه رادیویی"
-        case .home: return "مجموعه"
+        case .channel: return "شبکهٔ رادیویی"
+        case .home: return "سریال"
         case .detail, .play: return item.subtitle
         }
     }
 
     var body: some View {
-        NavigationLink { SavedItemDestination(item: item) } label: {
-            HStack(spacing: 12) {
-                Artwork(link: item.image, title: item.title, symbol: item.kind == .channel ? "dot.radiowaves.left.and.right" : "headphones")
-                    .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title).font(.body.weight(.medium)).lineLimit(1)
-                    if !kindLabel.isEmpty {
-                        Text(kindLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        if item.kind == .channel {
+            // A station plays on tap here too, as in Radio, Search and Home; (i) opens its page.
+            let on = player.isOn(item)
+            HStack(spacing: 4) {
+                AsyncButton {
+                    if on { player.toggle() } else { try await Playback.play(saved: item) }
+                } label: {
+                    HStack(spacing: 12) {
+                        rowContent
+                        Spacer(minLength: 0)
+                        PlayGlyph(playing: player.isPlaying, active: on)
                     }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : kindLabel)
+                .accessibilityHint(on && player.isPlaying ? "پخش را متوقف می‌کند" : "پخش زنده را شروع می‌کند")
+                .accessibilityAddTraits(.startsMediaSession)
+                .accessibilityAction(named: "صفحهٔ شبکه") { openPage = true }
+
+                Button { openPage = true } label: {
+                    Image(systemName: "info.circle").font(.title3).foregroundStyle(Theme.secondaryText)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .tint(Theme.secondaryText)
+                .accessibilityLabel("صفحهٔ " + item.title)
+            }
+            .contextMenu {
+                Button { openPage = true } label: { Label("صفحهٔ شبکه", systemImage: "info.circle") }
+            }
+            .navigationDestination(isPresented: $openPage) { SavedItemDestination(item: item) }
+        } else {
+            NavigationLink { SavedItemDestination(item: item) } label: { rowContent }
+        }
+    }
+
+    private var rowContent: some View {
+        HStack(spacing: 12) {
+            Artwork(link: item.image, title: "", symbol: item.artSymbol, fit: item.kind == .channel)
+                .frame(width: 48, height: 48)
+                .clipShape(item.kind == .channel ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title).font(.vz(.body, .medium)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                if !kindLabel.isEmpty {
+                    Text(kindLabel).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
                 }
             }
         }
+        .frame(minHeight: 48)
+    }
+
+    static func symbol(_ kind: SavedItem.Kind) -> String {
+        switch kind {
+        case .channel: return "dot.radiowaves.left.and.right"
+        case .home: return "rectangle.stack.fill"
+        case .detail, .play: return "headphones"
+        }
+    }
+}
+
+/// Something you listened to: one tap goes on from where you stopped.
+private struct HistoryRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let item: SavedItem
+    @EnvironmentObject private var library: Library
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var nav: AppNav
+
+    var body: some View {
+        let done = Player.progress(for: item)
+        let when = library.lastPlayed(item).map(Format.ago) ?? ""
+        let meta = [item.kind == .channel ? "شبکهٔ رادیویی" : item.subtitle, when].filter { !$0.isEmpty }.joined(separator: "، ")
+        Group {
+            if item.kind == .home {
+                NavigationLink { SavedItemDestination(item: item) } label: { content(done: done, meta: meta) }
+            } else {
+                AsyncButton {
+                    if player.isOn(item) { player.toggle() } else { try await Playback.play(saved: item) }
+                } label: {
+                    content(done: done, meta: meta)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .accessibilityValue(a11yValue(done: done, meta: meta))
+        .accessibilityHint(item.kind == .home ? "" : (player.isOn(item) && player.isPlaying ? "مکث می‌کند" : "پخش را از همان‌جا ادامه می‌دهد"))
+        .accessibilityAddTraits(item.kind == .home ? [] : .startsMediaSession)
+    }
+
+    private func a11yValue(done: Double?, meta: String) -> String {
+        if player.isOn(item) { return player.isPlaying ? "در حال پخش" : "متوقف" }
+        let heard: String
+        if let done, done >= 0.99 { heard = "شنیده‌شده" }
+        else if let done, done > 0 { heard = Format.fa(Int(done * 100)) + "٪ شنیده‌شده" }
+        else { heard = "" }
+        return [meta, heard].filter { !$0.isEmpty }.joined(separator: "، ")
+    }
+
+    /// The row every Library list shares: picture first, title and details, then the play state.
+    private func content(done: Double?, meta: String) -> some View {
+        HStack(spacing: 12) {
+            Artwork(link: item.image, title: "", symbol: item.artSymbol, fit: item.kind == .channel)
+                .frame(width: 48, height: 48)
+                .clipShape(item.kind == .channel ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10)))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title).font(.vz(.body, .medium)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                HStack(spacing: 4) {
+                    if let done, done >= 0.99 {
+                        Image(systemName: "checkmark.circle.fill").font(.vz(.caption)).foregroundStyle(Color.accentColor)
+                            .accessibilityHidden(true)
+                    }
+                    Text(meta).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                }
+                if let done, done > 0, done < 0.99 {
+                    RowProgress(value: done)
+                }
+            }
+            Spacer(minLength: 0)
+            if item.kind != .home {
+                PlayGlyph(playing: player.isPlaying, active: player.isOn(item))
+            }
+        }
+        .frame(minHeight: 52)
+        .contentShape(Rectangle())
     }
 }
 
@@ -163,60 +426,113 @@ struct SettingsView: View {
     @EnvironmentObject private var library: Library
     @State private var confirmDownloads = false
     @State private var confirmHistory = false
+    @State private var confirmPositions = false
     @State private var imageBytes: Int64 = 0
+    @AppStorage(DownloadStore.wifiOnlyKey) private var wifiOnly = false
+    @State private var cacheShown = false
 
     var body: some View {
         Form {
-            Section("پخش") {
+            Section {
                 Picker("سرعت پخش", selection: Binding(get: { player.rate }, set: { player.setRate($0) })) {
                     ForEach(Player.speeds, id: \.self) { Text(NowPlayingView.speedLabel($0)).tag($0) }
                 }
-                Button("فراموش کردن محل توقف فایل‌ها") {
-                    Player.clearResumePositions()
-                    Haptics.success()
+            } header: {
+                Text("پخش")
+            } footer: {
+                Text("همان سرعتی است که در پخش‌کننده تنظیم می‌شود.")
+            }
+
+            Section {
+                Toggle("دانلود فقط با Wi‑Fi", isOn: $wifiOnly)
+                LabeledContent("فضای دانلودها", value: Format.bytes(downloads.totalBytes))
+            } header: {
+                Text("دانلود")
+            } footer: {
+                Text("وقتی این گزینه روشن باشد، فقط با Wi‑Fi دانلود می‌شود و از اینترنت همراه استفاده نمی‌شود.")
+            }
+
+            // Once shown, the rows stay after clearing (showing ۰), rather than vanishing under the finger.
+            if imageBytes > 0 || cacheShown {
+                Section {
+                    LabeledContent("حافظهٔ موقت تصاویر", value: Format.bytes(imageBytes))
+                    Button("پاک کردن حافظهٔ موقت تصاویر") {
+                        Task {
+                            await ImageStore.shared.clear()
+                            imageBytes = await ImageStore.shared.diskBytes()
+                            Haptics.success()
+                        }
+                    }
+                } header: {
+                    Text("فضای دستگاه")
                 }
             }
 
             Section {
-                LabeledContent("فضای دانلودها", value: Format.bytes(downloads.totalBytes))
-                LabeledContent("حافظه تصاویر", value: Format.bytes(imageBytes))
-                Button("پاک کردن حافظه تصاویر") {
-                    Task {
-                        await ImageStore.shared.clear()
-                        imageBytes = await ImageStore.shared.diskBytes()
-                        Haptics.success()
-                    }
+                // Red deep enough for 4.5:1 text (system red is about 3.6:1 on white).
+                Group {
+                    Button("حذف همهٔ دانلودها", role: .destructive) { confirmDownloads = true }
+                        .disabled(downloads.items.isEmpty)
+                    Button("پاک کردن تاریخچهٔ شنیدن", role: .destructive) { confirmHistory = true }
+                        .disabled(library.recents.isEmpty)
+                    Button("پاک کردن محل توقف پخش", role: .destructive) { confirmPositions = true }
                 }
-                .disabled(imageBytes == 0)
-                Button("حذف همه دانلودها", role: .destructive) { confirmDownloads = true }
-                    .disabled(downloads.items.isEmpty)
-                Button("پاک کردن تاریخچه شنیدن", role: .destructive) { confirmHistory = true }
-                    .disabled(library.recents.isEmpty)
+                .foregroundStyle(Theme.live)
             } header: {
-                Text("داده‌ها")
+                Text("پاک کردن داده‌ها")
             } footer: {
-                Text("همه چیز فقط روی همین دستگاه نگه داشته می‌شود.")
+                Text("علاقه‌مندی‌ها، تاریخچه و محل توقف پخش از راه iCloud میان آیفون، آی‌پد و اپل واچ شما همگام می‌شوند. دانلودها فقط روی همین دستگاه‌اند.")
             }
 
-            Section("درباره") {
-                LabeledContent("نسخه", value: Format.fa(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-"))
+            Section {
+                // Version numbers stay in Latin digits, left to right: Persian zero is a dot and would read wrong.
+                LabeledContent("نسخه", value: "\u{2066}" + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-") + "\u{2069}")
                 Link(destination: URL(string: "https://github.com/majidkabir/iranseda-ios")!) {
                     Label("کد برنامه در گیت‌هاب", systemImage: "chevron.left.forwardslash.chevron.right")
                 }
-                Text("این برنامه غیررسمی است و برای استفاده شخصی ساخته شده. محتوا از سرویس ایران‌صدا می‌آید.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            } header: {
+                Text("درباره")
+            } footer: {
+                Text("این برنامه (\u{2068}Seda+\u{2069}) غیررسمی و متن‌باز است. صداها و تصویرها از سرویس عمومی ایران‌صدا می‌آیند و از آنِ صاحبانشان‌اند.")
             }
         }
+        .readableWidth()
         .navigationTitle("تنظیمات")
-        .task { imageBytes = await ImageStore.shared.diskBytes() }
-        .confirmationDialog("همه فایل‌های دانلودشده حذف شوند؟", isPresented: $confirmDownloads, titleVisibility: .visible) {
+        .adaptiveLargeTitle()
+        .task {
+            imageBytes = await ImageStore.shared.diskBytes()
+            cacheShown = imageBytes > 0
+        }
+        .confirmationDialog("همهٔ فایل‌های دانلودشده حذف شوند؟", isPresented: $confirmDownloads, titleVisibility: .visible) {
             Button("حذف همه", role: .destructive) { downloads.deleteAll() }
             Button("انصراف", role: .cancel) {}
         }
-        .confirmationDialog("تاریخچه شنیدن پاک شود؟", isPresented: $confirmHistory, titleVisibility: .visible) {
+        .confirmationDialog("تاریخچهٔ شنیدن پاک شود؟", isPresented: $confirmHistory, titleVisibility: .visible) {
             Button("پاک کردن", role: .destructive) { library.clearRecents() }
             Button("انصراف", role: .cancel) {}
         }
+        .confirmationDialog("محل توقف همهٔ کتاب‌ها و برنامه‌ها پاک شود؟", isPresented: $confirmPositions, titleVisibility: .visible) {
+            Button("پاک کردن", role: .destructive) {
+                Player.clearResumePositions()
+                Haptics.success()
+            }
+            Button("انصراف", role: .cancel) {}
+        }
     }
+}
+
+/// iOS 18+: a page-sized sheet, so a long form is not cut off.
+private struct PageSizedSheet: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.presentationSizing(.page)
+        } else {
+            content
+        }
+    }
+}
+
+private struct FavoriteGroup {
+    let title: String
+    let items: [SavedItem]
 }

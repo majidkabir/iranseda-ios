@@ -3,7 +3,14 @@ import SwiftUI
 struct SearchView: View {
     @StateObject private var model = SearchModel()
     @State private var query: String
+    @AppStorage("search.recent") private var recentText = ""
+    @State private var hubs: [Hub] = []
+    @State private var pageFor: String?
+    @State private var submitted = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
     private let preview = 5
+
+    private var recent: [String] { recentText.split(separator: "\n").map(String.init) }
 
     init(initialQuery: String = "") {
         _query = State(initialValue: initialQuery)
@@ -16,30 +23,77 @@ struct SearchView: View {
         let failed = model.hubs.filter(\.failed)
         Group {
             if trimmed.count < 2 {
-                ContentUnavailableView {
-                    Label("جست‌وجو در ایران‌صدا", systemImage: "magnifyingglass")
-                } description: {
-                    Text("نام کتاب، نویسنده، راوی، برنامه یا شبکه را بنویسید.")
+                // Before typing: recent searches, then the collections to browse.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        if !recent.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                SectionHeader(title: "جست‌وجوهای اخیر")
+                                VStack(spacing: 0) {
+                                    ForEach(recent, id: \.self) { text in
+                                        HStack {
+                                            Button { query = text } label: {
+                                                Label(text, systemImage: "clock.arrow.circlepath")
+                                                    .foregroundStyle(.primary)
+                                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                                    .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+                                            Button { recentText = recent.filter { $0 != text }.joined(separator: "\n") } label: {
+                                                Image(systemName: "xmark").font(.vz(.caption, .bold)).foregroundStyle(Theme.secondaryText)
+                                                    .frame(width: 44, height: 44)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityLabel("حذف «" + text + "»")
+                                        }
+                                        .padding(.horizontal, Theme.gutter)
+                                    }
+                                }
+                            }
+                        }
+                        if !hubs.isEmpty {
+                            VStack(alignment: .leading, spacing: 12) {
+                                SectionHeader(title: "مرور")
+                                HubGrid(hubs: hubs)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 12)
                 }
+                .readableWidth(1000)
+                .background(Color(.systemGroupedBackground).ignoresSafeArea())
             } else if stations.isEmpty && found.isEmpty && !model.isSearching && model.searched == trimmed {
                 if failed.isEmpty {
-                    ContentUnavailableView.search(text: trimmed)
+                    NoResults(text: trimmed)
                 } else {
                     ContentUnavailableView {
-                        Label("جست‌وجو انجام نشد", systemImage: "wifi.exclamationmark")
+                        Label("اتصال برقرار نشد", systemImage: "wifi.exclamationmark")
                     } description: {
-                        Text("سرور پاسخ نداد. دوباره تلاش کنید.")
+                        Text("جست‌وجو کامل نشد؛ دوباره تلاش کنید.")
                     } actions: {
-                        Button("تلاش دوباره") { retry(trimmed) }.buttonStyle(.borderedProminent)
+                        Button("تلاش دوباره") { retry(trimmed) }.buttonStyle(ProminentButtonStyle())
                     }
                 }
             } else {
                 List {
                     if !stations.isEmpty {
                         Section("شبکه‌های رادیویی") {
-                            ForEach(stations) { channel in
-                                NavigationLink { ChannelView(channel: channel) } label: {
-                                    row(image: channel.logo, title: channel.title, subtitle: channel.name, symbol: "dot.radiowaves.left.and.right")
+                            // A few stations, then a link: books and programmes should not be pushed off the screen.
+                            ForEach(stations.prefix(3)) { channel in
+                                StationRow(channel: channel) { pageFor = channel.id }
+                                    .simultaneousGesture(TapGesture().onEnded { remember(trimmed) })
+                            }
+                            if stations.count > 3 {
+                                NavigationLink {
+                                    List {
+                                        ForEach(stations) { channel in StationRow(channel: channel) { pageFor = channel.id } }
+                                    }
+                                    .listStyle(.insetGrouped)
+                                    .navigationTitle("شبکه‌ها")
+                                    .navigationBarTitleDisplayMode(.inline)
+                                } label: {
+                                    Label("همهٔ " + Format.fa(stations.count) + " شبکه", systemImage: "list.bullet")
+                                        .foregroundStyle(.tint)
                                 }
                             }
                         }
@@ -54,12 +108,13 @@ struct SearchView: View {
                                         urlType: box.URLType, link: box.URL)
                                 }
                                 .favoriteSwipe(box)
+                                .simultaneousGesture(TapGesture().onEnded { remember(trimmed) })
                             }
                             if hub.boxes.count > preview || hub.hasMore {
                                 NavigationLink {
                                     FeedScreen(url: hub.link, title: "«\(trimmed)» در \(hub.title)", asList: true)
                                 } label: {
-                                    Label(hub.hasMore ? "همه نتایج" : "همه \(Format.fa(hub.boxes.count)) نتیجه", systemImage: "list.bullet")
+                                    Label(hub.hasMore ? "همهٔ نتایج" : "همهٔ \(Format.fa(hub.boxes.count)) نتیجه", systemImage: "list.bullet")
                                         .foregroundStyle(.tint)
                                 }
                             }
@@ -69,7 +124,7 @@ struct SearchView: View {
                         Section {
                             HStack(spacing: 10) {
                                 ProgressView()
-                                Text(progressText).foregroundStyle(.secondary)
+                                Text(progressText).foregroundStyle(Theme.secondaryText)
                             }
                             .frame(maxWidth: .infinity, alignment: .center)
                             .listRowBackground(Color.clear)
@@ -77,19 +132,45 @@ struct SearchView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .readableWidth()
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "کتاب، راوی، برنامه، شبکه…")
+        .modifier(SearchField(text: $query, regular: sizeClass == .regular))
         .autocorrectionDisabled()
-        .onSubmit(of: .search) { model.search(query) }
+        .onSubmit(of: .search) { submitted = true; model.search(query) }
         .navigationTitle("جست‌وجو")
-        .navigationBarTitleDisplayMode(.inline)
+        .adaptiveLargeTitle()
         .task { await model.prepare() }
+        .task {
+            if hubs.isEmpty, let config = try? await API.get(InitConfig.self, API.initPath) {
+                hubs = config.Base.filter { $0.UrlType == "base" && !$0.tabs.isEmpty }
+            }
+        }
+        .navigationDestination(item: $pageFor) { id in
+            if let channel = model.matchingChannels(trimmed).first(where: { $0.id == id }) { ChannelView(channel: channel) }
+        }
         // Search a moment after typing stops, so each keystroke is not a request.
         .task(id: query) {
             try? await Task.sleep(nanoseconds: 700_000_000)
             if !Task.isCancelled { model.search(query) }
         }
+        .onChange(of: model.isSearching) { _, searching in
+            guard !searching, model.searched == trimmed, trimmed.count >= 2 else { return }
+            let count = stations.count + found.reduce(0) { $0 + $1.boxes.count }
+            // VoiceOver hears when results arrive.
+            AccessibilityNotification.Announcement(count == 0 ? "نتیجه‌ای پیدا نشد" : Format.fa(count) + " نتیجه").post()
+            if submitted && count > 0 { remember(trimmed) }
+            submitted = false
+        }
+    }
+
+    /// Keeps searches you sent or used, and only those that found something; newest first.
+    private func remember(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        guard t.count >= 2, !Demo.isOn else { return }
+        var list = recent.filter { $0 != t }
+        list.insert(t, at: 0)
+        recentText = list.prefix(8).joined(separator: "\n")
     }
 
     private var progressText: String {
@@ -103,18 +184,31 @@ struct SearchView: View {
     }
 
     private func row(image: String, title: String, subtitle: String, symbol: String,
-                     urlType: String = "", link: String = "") -> some View {
+                     urlType: String = "", link: String = "", fit: Bool = false) -> some View {
         HStack(spacing: 12) {
-            Artwork(link: image, title: title, symbol: symbol)
+            Artwork(link: image, title: "", symbol: symbol, fit: fit)
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.medium)).lineLimit(2)
+                Text(title).font(.vz(.body, .medium)).lineLimit(2)
                 if !subtitle.isEmpty {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
                 }
                 VoiceLine(urlType: urlType, link: link)
             }
+        }
+    }
+}
+
+/// iPad keeps the query on screen (the toolbar search collapses it to a magnifier there).
+private struct SearchField: ViewModifier {
+    @Binding var text: String
+    let regular: Bool
+    func body(content: Content) -> some View {
+        if regular {
+            content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "کتاب، راوی، برنامه، شبکه…")
+        } else {
+            content.searchable(text: $text, prompt: "کتاب، راوی، برنامه، شبکه…")
         }
     }
 }

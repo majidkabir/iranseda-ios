@@ -17,6 +17,7 @@ struct SedaWatchApp: App {
     var body: some Scene {
         WindowGroup {
             WatchRoot()
+                .font(.vz(.body))
                 .environmentObject(player)
                 .environmentObject(downloads)
                 .environmentObject(library)
@@ -61,6 +62,12 @@ struct WatchRoot: View {
             Text(player.failure ?? "")
         }
         .task { await prepareDemo() }
+        // Complication taps arrive as sedaplus://open?id=<saved item id>.
+        .onOpenURL { url in
+            guard let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value,
+                  let item = Library.shared.item(withID: id), item.kind != .home else { return }
+            Task { try? await nav.play { try await Playback.play(saved: item) } }
+        }
     }
 
     /// Screenshots open a screen directly with `-screen <name>`.
@@ -100,11 +107,18 @@ struct WatchHome: View {
         List {
             if player.album != nil {
                 Button { nav.showPlayer = true } label: { NowPlayingRow() }
-                    .listItemTint(Color.accentColor)
+                    .listItemTint(Theme.accentFill)
             }
             if let last = library.recents.first, player.album == nil, last.kind != .home {
-                Section("ادامه شنیدن") {
+                Section("ادامهٔ شنیدن") {
                     PlaySavedButton(item: last)
+                }
+            }
+            // Favourite stations one tap away: playing "my station" is the main job on the wrist.
+            let stations = library.favorites.filter { $0.kind == .channel }.prefix(3)
+            if !stations.isEmpty {
+                Section("شبکه‌های من") {
+                    ForEach(Array(stations)) { item in PlaySavedButton(item: item) }
                 }
             }
             Section {
@@ -112,7 +126,7 @@ struct WatchHome: View {
                     MenuLabel(title: "رادیو", symbol: "dot.radiowaves.left.and.right", color: .red)
                 }
                 NavigationLink { HubsScreen() } label: {
-                    MenuLabel(title: "کتاب و پادکست", symbol: "books.vertical.fill", color: .purple)
+                    MenuLabel(title: "مجموعه‌ها", symbol: "books.vertical.fill", color: .purple)
                 }
                 NavigationLink { SearchScreen() } label: {
                     MenuLabel(title: "جست‌وجو", symbol: "magnifyingglass", color: .blue)
@@ -123,7 +137,7 @@ struct WatchHome: View {
                     MenuLabel(title: "علاقه‌مندی‌ها", symbol: "heart.fill", color: .pink)
                 }
                 NavigationLink { SavedScreen(part: .recents) } label: {
-                    MenuLabel(title: "اخیر", symbol: "clock.fill", color: .orange)
+                    MenuLabel(title: "تاریخچه", symbol: "clock.fill", color: .orange)
                 }
                 NavigationLink { DownloadsScreen() } label: {
                     MenuLabel(title: "دانلودها", symbol: "arrow.down.circle.fill", color: .green)
@@ -133,7 +147,8 @@ struct WatchHome: View {
                 }
             }
         }
-        .navigationTitle("Seda+")
+        .navigationTitle("خانه")
+        .accessibilityAction(.magicTap) { if player.album != nil { player.toggle() } }
     }
 }
 
@@ -145,7 +160,8 @@ private struct MenuLabel: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.body.weight(.semibold))
+                .accessibilityHidden(true)
+                .font(.vz(.body, .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 30, height: 30)
                 .background(color.gradient, in: Circle())
@@ -165,15 +181,17 @@ struct NowPlayingRow: View {
                 .frame(width: 36, height: 36)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 1) {
-                Text(player.title).font(.footnote.weight(.semibold)).lineLimit(1)
-                Text(player.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Text(Format.dropLiveTag(player.title)).font(.vz(.footnote, .semibold)).lineLimit(2).minimumScaleFactor(0.85)
+                Text(player.subtitle).font(.vz(.caption2)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
             }
             Spacer(minLength: 0)
-            Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
-                .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
-                .foregroundStyle(Color.accentColor)
+            // A waveform while sound plays; a dim play sign when paused (not a pause button).
+            Image(systemName: player.isPlaying ? "waveform" : "play.fill")
+                .opacity(player.isPlaying ? 1 : 0.6)
+                .waving(player.isPlaying)
+                .foregroundStyle(.white)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("در حال پخش: \(player.title)")
+        .accessibilityLabel((player.isPlaying ? "در حال پخش: " : "متوقف: ") + player.title)
     }
 }

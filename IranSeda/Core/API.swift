@@ -16,8 +16,8 @@ enum API {
         var errorDescription: String? {
             switch self {
             case .badURL: return "نشانی نامعتبر است"
-            case .http(let code): return "سرور پاسخ \(code) داد"
-            case .empty: return "پاسخی دریافت نشد"
+            case .http(let code): return "خطای سرور (" + Format.fa(code) + ")؛ کمی بعد دوباره تلاش کنید."
+            case .empty: return "چیزی پیدا نشد"
             }
         }
     }
@@ -49,6 +49,66 @@ enum API {
         return Data(text.utf8)
     }
 
+    /// Server text is typed by many hands: Latin digits inside Persian titles and plain spaces where
+    /// Persian needs a half-space (ZWNJ) — "برنامه ها", "می شود". Fix both in every string that
+    /// holds Persian letters and is not a link, so every screen reads the same.
+    static func tidy(_ data: Data) -> Data {
+        guard let root = try? JSONSerialization.jsonObject(with: data, options: [.mutableContainers, .fragmentsAllowed]) else { return data }
+        let fixed = tidyValue(root)
+        return (try? JSONSerialization.data(withJSONObject: fixed, options: [.fragmentsAllowed])) ?? data
+    }
+
+    private static func tidyValue(_ value: Any) -> Any {
+        switch value {
+        case let dict as NSMutableDictionary:
+            for key in dict.allKeys { if let v = dict[key] { dict[key] = tidyValue(v) } }
+            return dict
+        case let array as NSMutableArray:
+            for i in 0..<array.count { array[i] = tidyValue(array[i]) }
+            return array
+        case let text as String:
+            return tidyText(text)
+        default:
+            return value
+        }
+    }
+
+    private static let joins: [(String, String)] = [
+        // word + plural / comparative suffix
+        // "ترین" always joins; "تر" only before "از" ("شفاف تر از"), since "شعر تر" alone is two words.
+        ("(\\p{Arabic}{2,}) (ترین)(?=$|[^\\p{Arabic}])", "$1\u{200C}$2"),
+        ("(\\p{Arabic}{2,}) (تر)(?= از )", "$1\u{200C}$2"),
+        ("(\\p{Arabic}) (ها|های|هایی|هایم|هایت|هایش|هایمان|هایتان|هایشان)(?=$|[^\\p{Arabic}])", "$1\u{200C}$2"),
+        // compound halves written apart: دسته بندی، سرمایه گذاری، حسن زاده، احمدی نژاد
+        ("(\\p{Arabic}) (بندی|بندها|گذاری|گذار|نژاد|زاده|پذیر|ناپذیر|پذیری)(?=$|[^\\p{Arabic}])", "$1\u{200C}$2"),
+        // verb prefixes
+        // only before a word with a verb ending, so "می خور" (wine, in poetry) stays as written
+        ("(^|[^\\p{Arabic}])(ن?می) (?=\\p{Arabic}+(?:م|ی|د|یم|ید|ند)(?:$|[^\\p{Arabic}]))", "$1$2\u{200C}"),
+        // "کلام(سنتی" → "کلام (سنتی", "(تکرار)صبح" → "(تکرار) صبح"
+        ("(\\p{Arabic})\\(", "$1 ("),
+        ("\\)(\\p{Arabic})", ") $1"),
+        // "بی کلام" → "بی‌کلام" (only before a word of three letters or more, so "بی تو" stays)
+        ("(^|[^\\p{Arabic}])(بی) (?=\\p{Arabic}{3,})", "$1$2\u{200C}"),
+        // runs of spaces → one
+        ("[ ]{2,}", " "),
+        // ezafe written as "ه‌ی" → "هٔ", the app's own style
+        ("ه\u{200C}ی(?=$|[^\\p{Arabic}])", "هٔ"),
+    ]
+
+    static func tidyText(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { (0x0600...0x06FF).contains($0.value) }),
+              !text.contains("://"), !text.hasPrefix("/") else { return text }
+        // Arabic letter forms the service sometimes uses → Persian ones.
+        var out = Format.fa(text)
+            .replacingOccurrences(of: "ي", with: "ی")
+            .replacingOccurrences(of: "ى", with: "ی")
+            .replacingOccurrences(of: "ك", with: "ک")
+        for (pattern, template) in joins {
+            out = out.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
+        }
+        return out
+    }
+
     /// No cookies: with a session cookie the server answers one request at a time.
     private static let session: URLSession = {
         let config = URLSessionConfiguration.default
@@ -71,7 +131,7 @@ enum API {
 
     static func get<T: Decodable>(_ type: T.Type, _ link: String) async throws -> T {
         if Demo.isOn {
-            return try JSONDecoder().decode(T.self, from: sanitize(Demo.data(for: link)))
+            return try JSONDecoder().decode(T.self, from: tidy(sanitize(Demo.data(for: link))))
         }
         guard let url = resolve(link) else { throw Failure.badURL(link) }
         let key = url.absoluteString
@@ -82,12 +142,17 @@ enum API {
             return value
         }
         do {
-            let (raw, response) = try await session.data(from: url)
+            var (raw, response) = try await session.data(from: url)
+            if raw.isEmpty {
+                // The server now and then answers with nothing; a second try usually works.
+                try await Task.sleep(nanoseconds: 700_000_000)
+                (raw, response) = try await session.data(from: url)
+            }
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 throw Failure.http(http.statusCode)
             }
             guard !raw.isEmpty else { throw Failure.empty }
-            let data = sanitize(raw)
+            let data = tidy(sanitize(raw))
             let value = try JSONDecoder().decode(T.self, from: data)
             if !volatile { await ResponseCache.shared.store(data, for: key) }
             return value

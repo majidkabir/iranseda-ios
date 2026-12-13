@@ -18,21 +18,67 @@ enum Theme {
         (Color(red: 0.25, green: 0.62, blue: 0.70), Color(red: 0.08, green: 0.30, blue: 0.42)),
     ]
 
-    /// A stable gradient per title, used when an item has no picture.
-    static func gradient(for text: String) -> LinearGradient {
-        let hash = text.unicodeScalars.reduce(UInt32(2166136261)) { ($0 ^ $1.value) &* 16777619 }
-        let pair = palette[Int((hash >> 8) % UInt32(palette.count))]
+    /// One colour per kind of content, so placeholders say what they are: radio crimson,
+    /// books purple, podcasts blue, music teal, children orange, series indigo.
+    private static func kindColors(_ symbol: String) -> (Color, Color)? {
+        switch symbol {
+        case "dot.radiowaves.left.and.right": return (Color(red: 0.78, green: 0.22, blue: 0.36), Color(red: 0.45, green: 0.09, blue: 0.22))
+        case "headphones", "book.fill", "book.closed.fill": return (Color(red: 0.47, green: 0.33, blue: 0.82), Color(red: 0.25, green: 0.15, blue: 0.52))
+        case "mic.fill": return (Color(red: 0.20, green: 0.45, blue: 0.86), Color(red: 0.09, green: 0.22, blue: 0.53))
+        case "music.note": return (Color(red: 0.14, green: 0.58, blue: 0.64), Color(red: 0.05, green: 0.30, blue: 0.38))
+        case "teddybear.fill": return (Color(red: 0.90, green: 0.50, blue: 0.20), Color(red: 0.62, green: 0.24, blue: 0.10))
+        case "rectangle.stack.fill", "rectangle.stack.fill": return (Color(red: 0.30, green: 0.35, blue: 0.75), Color(red: 0.14, green: 0.16, blue: 0.45))
+        default: return nil
+        }
+    }
+
+    /// A stable gradient for an item with no picture: by kind when known, else by title.
+    static func gradient(for text: String, symbol: String = "") -> LinearGradient {
+        let pair = kindColors(symbol) ?? pairFor(text)
         return LinearGradient(colors: [pair.0, pair.1], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
+
+    static func tint(for text: String, symbol: String = "") -> Color { (kindColors(symbol) ?? pairFor(text)).0 }
+
+    private static func pairFor(_ text: String) -> (Color, Color) {
+        let hash = text.unicodeScalars.reduce(UInt32(2166136261)) { ($0 ^ $1.value) &* 16777619 }
+        return palette[Int((hash >> 8) % UInt32(palette.count))]
+    }
+
+    /// "Live" red that stays readable on white (systemRed is too light for small text there).
+    /// Fill for primary buttons: dark enough for white text in both modes (5:1 or better).
+    static let accentFill = Color(red: 0.043, green: 0.478, blue: 0.341)
+    /// Button text in the app's Persian face.
+    static var buttonFont: Font { .vz(.headline) }
+
+    #if os(iOS)
+    static let live = Color(UIColor { $0.userInterfaceStyle == .dark ? .systemRed : UIColor(red: 0.84, green: 0.0, blue: 0.08, alpha: 1) })
+    /// Secondary text that keeps 4.5:1 on grouped backgrounds in light mode (systemGray is about 3.3:1).
+    static let secondaryText = Color(UIColor { traits in
+        // Increase Contrast: nearly full-strength text.
+        if traits.accessibilityContrast == .high { return UIColor.label.withAlphaComponent(0.85) }
+        return traits.userInterfaceStyle == .dark ? .secondaryLabel : UIColor(red: 0.424, green: 0.424, blue: 0.439, alpha: 1)
+    })
+    /// Behind white text: deep enough for 4.5:1 in both modes.
+    static let liveFill = Color(red: 0.80, green: 0.0, blue: 0.08)
+    #else
+    static let live = Color.red
+    static let liveFill = Color(red: 0.80, green: 0.0, blue: 0.08)
+    #endif
 }
 
+/// Haptics for moments that matter only. Ordinary taps stay silent, as in Music and Podcasts;
+/// `tap()` is kept as a no-op so call sites read as intent without buzzing.
 enum Haptics {
     #if os(watchOS)
+    /// On the wrist a tap is felt: there is no other sign a button was pressed.
     static func tap() { WKInterfaceDevice.current().play(.click) }
     static func success() { WKInterfaceDevice.current().play(.success) }
+    static func selection() { WKInterfaceDevice.current().play(.click) }
     #else
-    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    static func tap() {}
     static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+    static func selection() { UISelectionFeedbackGenerator().selectionChanged() }
     #endif
 }
 
@@ -41,6 +87,8 @@ struct Artwork: View {
     let link: String
     var title: String = ""
     var symbol: String = "waveform"
+    /// Logos: show the whole picture on a white tile instead of filling and cropping.
+    var fit = false
     @State private var loaded: UIImage?
 
     private var url: URL? { Demo.isOn ? nil : API.resolve(link) }
@@ -50,7 +98,14 @@ struct Artwork: View {
         let image = loaded ?? url.flatMap(ImageStore.cached)
         GeometryReader { geo in
             ZStack {
-                if let image {
+                if let image, fit {
+                    Color.white
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(min(geo.size.width, geo.size.height) * 0.12)
+                        .transition(.opacity)
+                } else if let image {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
@@ -58,10 +113,28 @@ struct Artwork: View {
                         .clipped()
                         .transition(.opacity)
                 } else {
-                    Theme.gradient(for: title)
-                    Image(systemName: symbol)
-                        .font(.system(size: max(12, min(geo.size.width, geo.size.height) * 0.36), weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.9))
+                    let side = min(geo.size.width, geo.size.height)
+                    Theme.gradient(for: title, symbol: symbol)
+                    if side >= 60 { GirihPattern().opacity(0.16) }
+                    if side >= 110 && !title.isEmpty {
+                        // A big tile names what it is, like a book cover.
+                        VStack(alignment: .leading, spacing: 6) {
+                            Image(systemName: symbol)
+                                .font(.custom("Vazirmatn-SemiBold", fixedSize: side * 0.16))
+                            Spacer(minLength: 0)
+                            Text(title)
+                                .font(.custom("Vazirmatn-Bold", fixedSize: max(13, side * 0.11)))
+                                .lineLimit(3)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .foregroundStyle(.white.opacity(0.95))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(side * 0.1)
+                    } else {
+                        Image(systemName: symbol)
+                            .font(.system(size: max(12, side * 0.36), weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
                 }
             }
         }
@@ -82,11 +155,14 @@ struct Artwork: View {
 struct Loader<T, Content: View>: View {
     private let load: () async throws -> T
     private let content: (T) -> Content
+    /// Stays on screen above the spinner or error (a hub's tab row), so it never blinks away.
+    private let header: AnyView?
     @State private var value: T?
     @State private var failure: String?
 
-    init(load: @escaping () async throws -> T, @ViewBuilder content: @escaping (T) -> Content) {
+    init(load: @escaping () async throws -> T, header: AnyView? = nil, @ViewBuilder content: @escaping (T) -> Content) {
         self.load = load
+        self.header = header
         self.content = content
     }
 
@@ -94,22 +170,15 @@ struct Loader<T, Content: View>: View {
         Group {
             if let value {
                 content(value)
-            } else if let failure {
-                ContentUnavailableView {
-                    Label("بارگیری نشد", systemImage: "wifi.exclamationmark")
-                } description: {
-                    Text(failure)
-                } actions: {
-                    Button("تلاش دوباره") { Task { await run() } }
-                        .buttonStyle(.borderedProminent)
+            } else if let header {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        header
+                        waiting.frame(minHeight: 320)
+                    }
                 }
             } else {
-                ProgressView()
-                    #if os(iOS)
-                    .controlSize(.large)
-                    #endif
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel("در حال بارگیری")
+                waiting
             }
         }
         .task { if value == nil { await run() } }
@@ -118,18 +187,56 @@ struct Loader<T, Content: View>: View {
         #endif
     }
 
+    @ViewBuilder private var waiting: some View {
+        if let failure {
+            // Network trouble says so; anything else is "something went wrong".
+            let network = failure.contains("اینترنت") || failure.contains("سرور") || failure.contains("اتصال")
+            ContentUnavailableView {
+                Label(network ? "اتصال برقرار نشد" : "مشکلی پیش آمد", systemImage: network ? "wifi.exclamationmark" : "exclamationmark.triangle")
+            } description: {
+                Text(failure)
+            } actions: {
+                Button("تلاش دوباره") { Task { await run() } }
+                    .buttonStyle(ProminentButtonStyle())
+            }
+        } else {
+            ProgressView()
+                #if os(iOS)
+                .controlSize(.large)
+                #endif
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel("در حال بارگذاری")
+        }
+    }
+
     private func run() async {
         failure = nil
         do { value = try await load() } catch is CancellationError {
-        } catch { if value == nil { failure = error.localizedDescription } }
+        } catch { if value == nil { failure = Format.message(for: error) } }
     }
 }
 
 /// A button that runs async work, shows a spinner meanwhile and an alert on failure.
+/// Set while an AsyncButton's action runs, so a PlayGlyph inside can turn into a spinner.
+private struct AsyncBusyKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var asyncBusy: Bool {
+        get { self[AsyncBusyKey.self] }
+        set { self[AsyncBusyKey.self] = newValue }
+    }
+}
+
+/// A PlayGlyph in the label reports itself, so the button need not cover the text with a spinner.
+private struct HasGlyphKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 struct AsyncButton<Label: View>: View {
     private let action: () async throws -> Void
     private let label: Label
     @State private var busy = false
+    @State private var hasGlyph = false
     @State private var failure: String?
 
     init(action: @escaping () async throws -> Void, @ViewBuilder label: () -> Label) {
@@ -143,11 +250,22 @@ struct AsyncButton<Label: View>: View {
             Haptics.tap()
             busy = true
             Task {
-                do { try await action() } catch { failure = error.localizedDescription }
+                // A slow start (a live stream can take seconds) is announced to VoiceOver.
+                let announce = Task {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    if !Task.isCancelled { AccessibilityNotification.Announcement("در حال اتصال…").post() }
+                }
+                do { try await action() } catch { failure = Format.message(for: error) }
+                announce.cancel()
                 busy = false
             }
         } label: {
-            label.opacity(busy ? 0.4 : 1).overlay { if busy { ProgressView() } }
+            // The row stays readable while it starts; the play glyph (or a small spinner) shows the wait.
+            label
+                .environment(\.asyncBusy, busy)
+                .onPreferenceChange(HasGlyphKey.self) { hasGlyph = $0 }
+                .opacity(busy && !hasGlyph ? 0.6 : 1)
+                .overlay { if busy && !hasGlyph { ProgressView() } }
         }
         .alert("پخش نشد", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("باشه", role: .cancel) {}
@@ -157,3 +275,199 @@ struct AsyncButton<Label: View>: View {
     }
 }
 
+
+extension Hub {
+    /// A symbol for the service's main collections; nil for the rest (they show their own logo).
+    var symbol: String? {
+        switch Id {
+        case "1021": return "book.fill"
+        case "1027": return "mic.fill"
+        case "1023": return "music.note"
+        case "1026": return "teddybear.fill"
+        case "1022": return "book.closed.fill"
+        case "1024": return "person.wave.2.fill"
+        case "1025": return "moon.stars.fill"
+        case "1029": return "clock.arrow.circlepath"
+        // The rest, station collections included (رادیو جوان، رادیو تهران), show their own logo.
+        default: return nil
+        }
+    }
+}
+
+/// The one play control used in every list: a filled circle when this row is playing, a tinted one otherwise.
+struct PlayGlyph: View {
+    var playing = false
+    var active = false
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 34
+    @Environment(\.asyncBusy) private var busy
+
+    var body: some View {
+        Group {
+            if busy {
+                ProgressView()
+                    .frame(width: size, height: size)
+                    .background(Color.accentColor.opacity(0.16), in: Circle())
+            } else {
+                glyph
+            }
+        }
+        .preference(key: HasGlyphKey.self, value: true)
+        .accessibilityHidden(true)
+    }
+
+    private var glyph: some View {
+        Image(systemName: active && playing ? "pause.fill" : (active ? "play.fill" : "play.fill"))
+            .font(.system(size: size * 0.38, weight: .bold))
+            .foregroundStyle(active ? Color.white : Color.accentColor)
+            .frame(width: size, height: size)
+            // The deep fill keeps the white glyph at 5:1 in dark mode too.
+            .background(active ? Theme.accentFill : Color.accentColor.opacity(0.16), in: Circle())
+            .contentTransition(.symbolEffect(.replace))
+            .accessibilityHidden(true)
+    }
+}
+
+/// A light eight-pointed-star lattice, after Persian girih tiles: the app's quiet signature on
+/// placeholder art and the player.
+struct GirihPattern: View {
+    var cell: CGFloat = 28
+    var color: Color = .white
+
+    var body: some View {
+        Canvas { context, size in
+            let r = cell * 0.42
+            var y: CGFloat = 0
+            while y < size.height + cell {
+                var x: CGFloat = 0
+                while x < size.width + cell {
+                    let c = CGPoint(x: x, y: y)
+                    var star = Path()
+                    for k in 0..<16 {
+                        let angle = Double(k) * .pi / 8 - .pi / 2
+                        let radius = k.isMultiple(of: 2) ? r : r * 0.62
+                        let p = CGPoint(x: c.x + radius * CGFloat(cos(angle)), y: c.y + radius * CGFloat(sin(angle)))
+                        if k == 0 { star.move(to: p) } else { star.addLine(to: p) }
+                    }
+                    star.closeSubpath()
+                    context.stroke(star, with: .color(color), lineWidth: 1)
+                    x += cell
+                }
+                y += cell
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Repeating symbol animations that stand still when Reduce Motion is on.
+private struct Waving: ViewModifier {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View {
+        content.symbolEffect(.variableColor.iterative, isActive: active && !reduceMotion)
+    }
+}
+
+private struct Pulsing: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View {
+        content.symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+    }
+}
+
+extension View {
+    /// The "playing" waveform; still under Reduce Motion.
+    func waving(_ active: Bool) -> some View { modifier(Waving(active: active)) }
+    func pulsing() -> some View { modifier(Pulsing()) }
+}
+
+/// Primary call to action: a filled capsule in the dark accent with white text.
+struct ProminentButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(Theme.buttonFont)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 50)
+            .background(Theme.accentFill.opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.4), in: Capsule())
+            .contentShape(Capsule())
+            // A physical press, like system buttons.
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.spring(duration: 0.2), value: configuration.isPressed)
+    }
+}
+
+/// Secondary action: a neutral grey capsule, primary text and an accent icon.
+struct SoftButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(Theme.buttonFont)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.spring(duration: 0.2), value: configuration.isPressed)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 50)
+            .background(Color.secondary.opacity(configuration.isPressed ? 0.28 : 0.16), in: Capsule())
+            .contentShape(Capsule())
+    }
+}
+
+/// A thin progress bar. Time runs left to right everywhere in the app, like the transport row,
+/// the player's scrubber, the lock screen and CarPlay, so every timeline fills from the left.
+struct ProgressLine: View {
+    let value: Double
+    var fill: Color = .accentColor
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                Capsule().fill(fill).frame(width: max(2, geo.size.width * min(max(value, 0), 1)))
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityHidden(true)
+    }
+}
+
+
+/// "● زنده" with a gently pulsing dot.
+struct LiveBadge: View {
+    var compact = false
+    /// White on red, for tinted backgrounds where red text would not stand out.
+    var filled = false
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "circle.fill")
+                .font(.system(size: compact ? 7 : 8))
+                .pulsing()
+            Text("زنده")
+        }
+        .font(.vz(compact ? .caption : .subheadline, .bold))
+        .foregroundStyle(filled ? Color.white : Theme.live)
+        .padding(.horizontal, filled ? 8 : 0)
+        .padding(.vertical, filled ? 3 : 0)
+        .background { if filled { Capsule().fill(Theme.liveFill) } }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("پخش زنده")
+    }
+}
+
+extension SavedItem {
+    /// The placeholder symbol for this item's kind of content, so a podcast or a song does not
+    /// borrow the audiobook's headphones (colour follows the symbol, as everywhere else).
+    var artSymbol: String {
+        switch kind {
+        case .channel: return "dot.radiowaves.left.and.right"
+        case .home: return "rectangle.stack.fill"
+        case .detail, .play:
+            let text = subtitle + " " + title
+            if text.contains("پادکست") { return "mic.fill" }
+            if text.contains("موسیقی") || text.contains("آهنگ") { return "music.note" }
+            if text.contains("کودک") || text.contains("قصه") { return "teddybear.fill" }
+            if text.contains("سخنرانی") { return "person.wave.2.fill" }
+            return "headphones"
+        }
+    }
+}

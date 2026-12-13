@@ -65,7 +65,11 @@ final class SearchModel: ObservableObject {
                 hubs[index].isLoading = false
                 if let page {
                     var seen = Set<String>()
-                    hubs[index].boxes = page.Containers.flatMap(\.boxes).filter { !$0.URL.isEmpty && seen.insert($0.URL).inserted }
+                    // The service lists some items more than once under different links; one row each is enough.
+                    hubs[index].boxes = page.Containers.flatMap(\.boxes).filter {
+                        !$0.URL.isEmpty && seen.insert($0.URL).inserted
+                            && seen.insert(Self.normalize($0.title) + "|" + Self.normalize($0.subtitle)).inserted
+                    }
                     hubs[index].hasMore = page.hasMore
                 } else {
                     hubs[index].failed = true

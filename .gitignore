@@ -8,3 +8,5 @@ build/
 IranSedaWidget/Info.plist
 *.entitlements
 IranSedaWatch/Info.plist
+IranSedaWatchWidget/Info.plist
+IranSedaWatchWidget/*.entitlements

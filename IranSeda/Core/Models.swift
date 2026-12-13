@@ -118,7 +118,7 @@ struct FeedBox: Decodable {
             if tag.tagvalue.isEmpty { return nil }
             return tag.tagname.isEmpty ? tag.tagvalue : Format.fa(tag.tagname + " " + tag.tagvalue)
         }
-        .joined(separator: " · ")
+        .joined(separator: "، ")
     }
 }
 
@@ -265,6 +265,21 @@ struct Episode: Decodable {
         let time = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
         return Format.fa(time.isEmpty ? date : date + "، " + time)
     }
+
+    /// "شنبه ۲۳ آبان ۱۴۰۵": with the weekday, which is how people remember a broadcast.
+    var dateTitle: String {
+        let parts = year.components(separatedBy: "-")
+        let date = Format.fa([day, month, parts.first ?? ""].filter { !$0.isEmpty }.joined(separator: " "))
+        guard let weekday = Format.persianWeekday(day: day, month: month, year: parts.first ?? "") else { return date }
+        return weekday + " " + date
+    }
+
+    /// "۲۲:۰۰، ۲ ساعت" (the server's own "ساعت" before the time is dropped: it would read twice).
+    var timeAndLength: String {
+        let parts = year.components(separatedBy: "-")
+        let time = parts.count > 1 ? parts[1].replacingOccurrences(of: "ساعت", with: "").trimmingCharacters(in: .whitespaces) : ""
+        return [Format.fa(time), Format.length(seconds: Double(duration) ?? 0)].filter { !$0.isEmpty }.joined(separator: "، ")
+    }
 }
 
 struct TimeArchive: Decodable {
@@ -326,11 +341,114 @@ enum Format {
         return fa(String(format: "%.1f", mb)).replacingOccurrences(of: ".", with: "٫") + " مگابایت"
     }
 
+    /// A plain Persian sentence for any failure: what happened, not the system's English.
+    static func message(for error: Error) -> String {
+        if let failure = error as? API.Failure { return failure.errorDescription ?? "" }
+        if let url = error as? URLError {
+            switch url.code {
+            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
+                return "اینترنت وصل نیست. اتصال را بررسی کنید و دوباره امتحان کنید."
+            case .timedOut:
+                return "سرور ایران‌صدا جواب نداد. کمی بعد دوباره امتحان کنید."
+            case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
+                return "اتصال به سرور ایران‌صدا برقرار نشد."
+            default:
+                return "اتصال برقرار نشد."
+            }
+        }
+        if error is DecodingError { return "پاسخ سرور قابل خواندن نبود." }
+        // The system's own text is English (iOS has no Persian): a Persian sentence instead.
+        return "خطایی پیش آمد؛ دوباره امتحان کنید."
+    }
+
+    /// Server titles of live programmes end in "(زنده)"; the screen already says it is live.
+    static func dropLiveTag(_ text: String) -> String {
+        text.replacingOccurrences(of: "\\s*[(（]زنده[)）]\\s*$", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    /// "۲ ساعت" / "۴۵ دقیقه" / "۱ ساعت و ۱۰ دقیقه" for lengths where seconds do not matter.
+    static func length(seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "" }
+        let minutes = Int((seconds / 60).rounded())
+        let h = minutes / 60, m = minutes % 60
+        if h == 0 { return fa(max(m, 1)) + " دقیقه" }
+        return m == 0 ? fa(h) + " ساعت" : fa(h) + " ساعت و " + fa(m) + " دقیقه"
+    }
+
+    /// A length as VoiceOver should say it: "۳۰ دقیقه و ۳۶ ثانیه".
+    static func spoken(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "" }
+        let t = Int(seconds)
+        let h = t / 3600, m = (t % 3600) / 60, s = t % 60
+        var parts: [String] = []
+        if h > 0 { parts.append(fa(h) + " ساعت") }
+        if m > 0 { parts.append(fa(m) + " دقیقه") }
+        if s > 0 || parts.isEmpty { parts.append(fa(s) + " ثانیه") }
+        return parts.joined(separator: " و ")
+    }
+
+    private static let persianMonths = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
+                                        "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"]
+
+    /// Latin digits from any of Persian/Arabic/Latin ones, for parsing.
+    static func latin(_ text: String) -> String {
+        String(text.map { ch -> Character in
+            if let v = ch.unicodeScalars.first?.value {
+                if (0x06F0...0x06F9).contains(v) { return Character(String(v - 0x06F0)) }
+                if (0x0660...0x0669).contains(v) { return Character(String(v - 0x0660)) }
+            }
+            return ch
+        })
+    }
+
+    /// "شنبه" for a Persian (solar hijri) date, or nil if it does not parse.
+    static func persianWeekday(day: String, month: String, year: String) -> String? {
+        guard let d = Int(latin(day).trimmingCharacters(in: .whitespaces)),
+              let y = Int(latin(year).trimmingCharacters(in: .whitespaces)),
+              let m = persianMonths.firstIndex(where: { month.contains($0) }) else { return nil }
+        var calendar = Calendar(identifier: .persian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Tehran") ?? .current
+        guard let date = calendar.date(from: DateComponents(year: y, month: m + 1, day: d)) else { return nil }
+        let f = DateFormatter()
+        // Latin digits in, Persian digits out (an Arabic-region device would otherwise give ٢٢:٠٠).
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = calendar
+        f.locale = Locale(identifier: "fa_IR")
+        f.dateFormat = "EEEE"
+        return f.string(from: date)
+    }
+
+    /// "امروز"، "دیروز"، "۳ روز پیش"…
+    static func ago(_ date: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "امروز" }
+        if cal.isDateInYesterday(date) { return "دیروز" }
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: date), to: cal.startOfDay(for: Date())).day ?? 0
+        if days < 7 { return fa(days) + " روز پیش" }
+        if days < 14 { return "هفتهٔ پیش" }
+        if days < 30 { return fa(days / 7) + " هفته پیش" }
+        if days < 60 { return "ماه پیش" }
+        return fa(days / 30) + " ماه پیش"
+    }
+
     static func time(epochMs: String) -> String {
         guard let v = Double(epochMs), v > 0 else { return "" }
         let f = DateFormatter()
+        // Latin digits in, Persian digits out (an Arabic-region device would otherwise give ٢٢:٠٠).
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "HH:mm"
-        f.timeZone = TimeZone(identifier: "Asia/Tehran")
+        // In the listener's own time zone: for someone abroad, Tehran times would read wrong.
+        f.timeZone = .current
         return fa(f.string(from: Date(timeIntervalSince1970: v / 1000)))
+    }
+
+    /// A clock time as "۲۲:۳۰" (24-hour, Persian digits), never "10:30 PM".
+    static func clockTime(_ date: Date) -> String {
+        let f = DateFormatter()
+        // Latin digits in, Persian digits out (an Arabic-region device would otherwise give ٢٢:٠٠).
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm"
+        return fa(f.string(from: date))
     }
 }

@@ -34,12 +34,15 @@ final class Library: ObservableObject {
     /// When each recent item was last played, for merging history from the other device.
     private var recentTimes: [String: Double] = [:]
     private var recentsClearedAt: Double = 0
+    /// Items taken out of history one by one, with when, so the other device drops them too.
+    private var removedRecents: [String: Double] = [:]
 
     private struct Stored: Codable {
         var favorites: [SavedItem]
         var recents: [SavedItem]
         var recentTimes: [String: Double]?
         var recentsClearedAt: Double?
+        var removedRecents: [String: Double]?
     }
 
     private init() {
@@ -54,6 +57,7 @@ final class Library: ObservableObject {
             recents = stored.recents
             recentTimes = stored.recentTimes ?? [:]
             recentsClearedAt = stored.recentsClearedAt ?? 0
+            removedRecents = stored.removedRecents ?? [:]
         }
         // History saved before syncing existed has no times: keep its order, older than anything new.
         let base = Date().timeIntervalSince1970 - 30_000_000
@@ -94,6 +98,22 @@ final class Library: ObservableObject {
         if recents.count > 30 { recents.removeLast(recents.count - 30) }
         recentTimes[item.id] = Date().timeIntervalSince1970
         recentTimes = recentTimes.filter { id, _ in recents.contains { $0.id == id } }
+        save()
+        pushRecentsToCloud()
+    }
+
+    /// When this item was last played, if it is in the history.
+    func lastPlayed(_ item: SavedItem) -> Date? {
+        if Demo.isOn, let i = recents.firstIndex(where: { $0.id == item.id }) { return Date().addingTimeInterval(-Double(i) * 70_000) }
+        return recentTimes[item.id].map { Date(timeIntervalSince1970: $0) }
+    }
+
+    func removeRecent(_ item: SavedItem) {
+        recents.removeAll { $0.id == item.id }
+        recentTimes[item.id] = nil
+        removedRecents[item.id] = Date().timeIntervalSince1970
+        let monthAgo = Date().timeIntervalSince1970 - 60 * 86400
+        removedRecents = removedRecents.filter { $0.value > monthAgo }
         save()
         pushRecentsToCloud()
     }
@@ -141,6 +161,7 @@ final class Library: ObservableObject {
         var items: [SavedItem]
         var times: [String: Double]
         var clearedAt: Double
+        var removed: [String: Double]?
     }
 
     private func pullRecentsFromCloud() {
@@ -150,6 +171,7 @@ final class Library: ObservableObject {
             return
         }
         let cleared = max(recentsClearedAt, remote.clearedAt)
+        let removed = removedRecents.merging(remote.removed ?? [:]) { max($0, $1) }
         var times = recentTimes
         var byID: [String: SavedItem] = Dictionary(recents.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for item in remote.items {
@@ -157,22 +179,23 @@ final class Library: ObservableObject {
             if t >= (times[item.id] ?? 0) { byID[item.id] = item; times[item.id] = t }
         }
         let merged = byID.values
-            .filter { (times[$0.id] ?? 0) > cleared }
+            .filter { (times[$0.id] ?? 0) > max(cleared, removed[$0.id] ?? 0) }
             .sorted { (times[$0.id] ?? 0) > (times[$1.id] ?? 0) }
             .prefix(30)
         let newRecents = Array(merged)
         recentsClearedAt = cleared
+        removedRecents = removed
         recentTimes = times.filter { id, _ in newRecents.contains { $0.id == id } }
         if newRecents != recents {
             recents = newRecents
             save()
         }
-        if newRecents != remote.items || cleared != remote.clearedAt { pushRecentsToCloud() }
+        if newRecents != remote.items || cleared != remote.clearedAt || removed != (remote.removed ?? [:]) { pushRecentsToCloud() }
     }
 
     private func pushRecentsToCloud() {
         guard !Demo.isOn,
-              let data = try? JSONEncoder().encode(CloudRecents(items: recents, times: recentTimes, clearedAt: recentsClearedAt))
+              let data = try? JSONEncoder().encode(CloudRecents(items: recents, times: recentTimes, clearedAt: recentsClearedAt, removed: removedRecents))
         else { return }
         let cloud = NSUbiquitousKeyValueStore.default
         cloud.set(data, forKey: Self.recentsKey)
@@ -208,7 +231,8 @@ final class Library: ObservableObject {
 
     private func save() {
         guard !Demo.isOn else { return }
-        if let data = try? JSONEncoder().encode(Stored(favorites: favorites, recents: recents, recentTimes: recentTimes, recentsClearedAt: recentsClearedAt)) {
+        if let data = try? JSONEncoder().encode(Stored(favorites: favorites, recents: recents, recentTimes: recentTimes,
+                                 recentsClearedAt: recentsClearedAt, removedRecents: removedRecents)) {
             try? data.write(to: file, options: .atomic)
         }
         updateWidget()

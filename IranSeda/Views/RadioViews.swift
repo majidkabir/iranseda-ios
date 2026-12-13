@@ -3,32 +3,45 @@ import SwiftUI
 /// All radio stations, grouped as the server groups them, with a search filter.
 struct RadioView: View {
     @EnvironmentObject private var library: Library
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var query = ""
+    @State private var pageFor: String?
 
     var body: some View {
         Loader(load: { try await API.get(RadioList.self, API.radioPath) }) { list in
             let needle = query.trimmingCharacters(in: .whitespaces)
-            let shown = needle.isEmpty ? list.channels : list.channels.filter { $0.title.contains(needle) || $0.name.contains(needle) }
+            // Same matching as global search: Arabic ي/ك and half-spaces do not matter.
+            let key = SearchModel.normalize(needle)
+            let shown = key.isEmpty ? list.channels : list.channels.filter {
+                SearchModel.normalize($0.title).contains(key) || SearchModel.normalize($0.name).contains(key)
+            }
             let favorites = shown.filter { library.isFavorite(Self.saved($0)) }
             List {
                 if !favorites.isEmpty {
                     Section("شبکه‌های من") {
-                        ForEach(favorites) { StationRow(channel: $0) }
+                        ForEach(favorites) { channel in StationRow(channel: channel) { pageFor = channel.id } }
                     }
                 }
-                ForEach(grouped(shown), id: \.name) { group in
+                // A favourite is listed once, under "my stations".
+                ForEach(grouped(shown.filter { !library.isFavorite(Self.saved($0)) }), id: \.name) { group in
                     Section(group.name) {
-                        ForEach(group.channels) { StationRow(channel: $0) }
+                        ForEach(group.channels) { channel in StationRow(channel: channel) { pageFor = channel.id } }
                     }
                 }
             }
             .listStyle(.insetGrouped)
+            .readableWidth()
             .overlay {
-                if shown.isEmpty { ContentUnavailableView.search(text: needle) }
+                if shown.isEmpty { NoResults(text: needle) }
+            }
+            .navigationDestination(item: $pageFor) { id in
+                if let channel = list.channels.first(where: { $0.id == id }) { ChannelView(channel: channel) }
             }
         }
-        .searchable(text: $query, prompt: "جست‌وجوی شبکه")
+        .searchable(text: $query, placement: sizeClass == .regular ? .navigationBarDrawer(displayMode: .always) : .automatic,
+                    prompt: "جست‌وجوی شبکه")
         .navigationTitle("رادیو")
+        .adaptiveLargeTitle()
     }
 
     static func saved(_ channel: Channel) -> SavedItem {
@@ -46,51 +59,82 @@ struct RadioView: View {
     }
 }
 
-private struct StationRow: View {
+/// Tap plays the station live (or stops it when it is on); the (i) button opens its page.
+/// Rule across the app: stations and episodes play on tap (live radio is instant); books and
+/// series open their page; continue-listening cards resume.
+/// The same row is used in Radio and in Search.
+struct StationRow: View {
     let channel: Channel
+    let openPage: () -> Void
     @EnvironmentObject private var player: Player
+    @EnvironmentObject private var library: Library
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        NavigationLink { ChannelView(channel: channel) } label: {
-            HStack(spacing: 12) {
-                Artwork(link: channel.logo, title: channel.title, symbol: "dot.radiowaves.left.and.right")
-                    .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(channel.title).font(.body.weight(.medium))
-                    if !channel.name.isEmpty {
-                        Text(channel.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        let on = player.isOn(channel: channel.id)
+        let big = typeSize.isAccessibilitySize
+        // At the largest text sizes the name gets the full width: no logo, and (i) goes below.
+        let outer = AnyLayout(HStackLayout(spacing: 12))
+        outer {
+            AsyncButton {
+                if on { player.toggle() } else { try await Playback.playLive(channel) }
+            } label: {
+                HStack(spacing: 12) {
+                    if !big {
+                        Artwork(link: channel.logo, title: "", symbol: "dot.radiowaves.left.and.right", fit: true)
+                            .frame(width: 48, height: 48)
+                            .clipShape(Circle())
+                            .overlay(Circle().strokeBorder(.black.opacity(0.08)))
                     }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(channel.title)
+                            .font(.vz(.body, .semibold))
+                            .foregroundStyle(on ? Color.accentColor : Color.primary)
+                        if !channel.name.isEmpty {
+                            Text(Format.dropLiveTag(channel.name)).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(big ? 2 : 1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    // The row's action on its trailing edge, as in every list.
+                    PlayGlyph(playing: player.isPlaying, active: on)
                 }
-                Spacer(minLength: 0)
-                if player.isOn(channel: channel.id) {
-                    // This station is on: show it, and let the same button pause and resume.
-                    Button {
-                        Haptics.tap()
-                        player.toggle()
-                    } label: {
-                        Image(systemName: player.isPlaying ? "waveform" : "play.fill")
-                            .font(.body.weight(.semibold))
-                            .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(Color.accentColor, in: Circle())
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(player.isPlaying ? "توقف \(channel.title)" : "ادامه \(channel.title)")
-                } else {
-                    AsyncButton {
-                        try await Playback.playLive(channel)
-                    } label: {
-                        Image(systemName: "play.circle.fill")
-                            .font(.title)
-                            .symbolRenderingMode(.hierarchical)
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("پخش زنده \(channel.title)")
-                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(channel.title)
+            .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : Format.dropLiveTag(channel.name))
+            .accessibilityHint(on ? (player.isPlaying ? "پخش را متوقف می‌کند" : "پخش را ادامه می‌دهد") : "پخش زنده را شروع می‌کند")
+            .accessibilityAddTraits(.startsMediaSession)
+            .accessibilityAction(named: "صفحهٔ شبکه", openPage)
+
+            // The station page (schedule, programmes, archive), in sight: a quiet grey (i).
+            // At the largest text sizes it steps aside (still in the menu, swipe and VoiceOver actions).
+            if !big {
+            Button(action: openPage) {
+                Image(systemName: "info.circle")
+                    .font(.title3)
+                    .foregroundStyle(Theme.secondaryText)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .tint(Theme.secondaryText)
+            .accessibilityLabel("صفحهٔ " + channel.title)
+            }
+        }
+        .frame(minHeight: 52)
+        .hoverEffect(.highlight)
+        // The station page: swipe from the leading edge, or long-press.
+        .swipeActions(edge: .leading) {
+            Button(action: openPage) { Label("صفحهٔ شبکه", systemImage: "info.circle") }
+                .tint(Theme.accentFill)
+        }
+        .contextMenu {
+            Button(action: openPage) { Label("صفحهٔ شبکه", systemImage: "info.circle") }
+            let saved = RadioView.saved(channel)
+            let fav = library.isFavorite(saved)
+            Button { library.toggleFavorite(saved) } label: {
+                Label(fav ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها", systemImage: fav ? "heart.slash" : "heart")
             }
         }
     }
@@ -115,24 +159,42 @@ struct ChannelLoader: View {
 struct ChannelView: View {
     let channel: Channel
     @State private var selected: String?
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        let tabs = channel.tabs.filter { !$0.feedAddress.isEmpty }
+        let all = channel.tabs.filter { !$0.feedAddress.isEmpty }
+        // iPad: "now" and today's schedule side by side, so the schedule is not a separate tab.
+        let schedule = all.first { $0.type == "2" }
+        let split = sizeClass == .regular && schedule != nil && all.contains { $0.type == "1" }
+        let tabs = split ? all.filter { $0.type != "2" } : all
         let current = tabs.first { $0.id == selected } ?? tabs.first
         VStack(spacing: 0) {
             if tabs.count > 1 {
-                Picker("بخش", selection: Binding(get: { current?.id ?? "" }, set: { selected = $0 })) {
-                    ForEach(tabs) { tab in Text(tab.title).tag(tab.id) }
+                Picker("نمای شبکه", selection: Binding(get: { current?.id ?? "" }, set: { selected = $0 })) {
+                    ForEach(tabs) { tab in Text(tab.type == "1" ? "اکنون" : tab.title).tag(tab.id) }
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, Theme.gutter)
                 .padding(.vertical, 8)
+                .readableFrame(600)
             }
             if let current {
                 Group {
                     switch current.type {
+                    case "1" where split:
+                        HStack(spacing: 0) {
+                            LiveTab(url: current.feedAddress, channel: channel)
+                                .frame(width: 420)
+                            Divider()
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text("جدول پخش امروز").font(.display(.title3))
+                                    .accessibilityAddTraits(.isHeader)
+                                    .padding(.horizontal, 20).padding(.top, 12)
+                                ScheduleTab(url: schedule?.feedAddress ?? "", channel: channel)
+                            }
+                        }
                     case "1": LiveTab(url: current.feedAddress, channel: channel)
-                    case "2": ScheduleTab(url: current.feedAddress)
+                    case "2": ScheduleTab(url: current.feedAddress, channel: channel)
                     case "3": ProgramsTab(url: current.feedAddress)
                     case "4": TimeArchiveTab(url: current.feedAddress)
                     default: FeedView(url: current.feedAddress)
@@ -144,107 +206,163 @@ struct ChannelView: View {
             }
         }
         .navigationTitle(channel.title)
-        .navigationBarTitleDisplayMode(.inline)
+        // iPad's floating tab bar hides inline titles.
+        .navigationBarTitleDisplayMode(sizeClass == .regular ? .large : .inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { FavoriteButton(item: RadioView.saved(channel)) }
         }
     }
 }
 
-/// What is on air now, with a button that starts the live stream.
+/// What is on air now, what comes next, and one button for the live stream.
 struct LiveTab: View {
     let url: String
     var channel: Channel?
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var nav: AppNav
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var next: ScheduleRecord?
 
     var body: some View {
         Loader(load: { try await API.get(LiveInfo.self, url) }) { info in
+            let on = channel.map { player.isOn(channel: $0.id) } ?? false
+            let side: CGFloat = sizeClass == .regular ? 300 : 210
             ScrollView {
-                VStack(spacing: 16) {
-                    Artwork(link: info.image, title: channel?.title ?? info.name, symbol: "dot.radiowaves.left.and.right")
-                        .aspectRatio(16 / 9, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.corner))
-                    VStack(spacing: 6) {
-                        Label("روی آنتن", systemImage: "circle.fill")
-                            .font(.caption.bold())
-                            .foregroundStyle(.red)
-                            .labelStyle(.titleAndIcon)
-                        Text(info.name).font(.title2.bold())
+                VStack(spacing: 18) {
+                    Artwork(link: info.image, title: "", symbol: "dot.radiowaves.left.and.right")
+                        .frame(width: side, height: side)
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                        .shadow(color: .black.opacity(0.22), radius: 18, y: 10)
+                        .padding(.top, 8)
+
+                    VStack(spacing: 8) {
+                        LiveBadge(filled: true)
+                        Text(Format.dropLiveTag(info.name)).font(.display(.title2)).multilineTextAlignment(.center)
+                            .accessibilityAddTraits(.isHeader)
                         if !info.desc2.isEmpty {
-                            Text(info.desc2).font(.subheadline).foregroundStyle(.secondary)
+                            Text(info.desc2).font(.vz(.callout)).foregroundStyle(Theme.secondaryText).multilineTextAlignment(.center)
+                        }
+                        if let next {
+                            (Text("بعدی: ") + Text(Format.dropLiveTag(next.programname)).font(.vz(.subheadline, .semibold))
+                             + Text("، " + Format.time(epochMs: next.start)))
+                                .font(.vz(.subheadline))
+                                .foregroundStyle(.primary.opacity(0.8))
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(.quaternary.opacity(0.6), in: Capsule())
                         }
                     }
-                    .multilineTextAlignment(.center)
 
                     AsyncButton {
-                        let source = channel.map { SavedItem(kind: .channel, url: API.radioPath, ref: $0.id, title: $0.title, subtitle: info.name, image: $0.logo) }
-                        try await Playback.play(link: info.PlayURL, source: source)
+                        if on {
+                            player.toggle()
+                        } else {
+                            let source = channel.map { SavedItem(kind: .channel, url: API.radioPath, ref: $0.id, title: $0.title, subtitle: info.name, image: $0.logo) }
+                            try await Playback.play(link: info.PlayURL, source: source)
+                        }
                     } label: {
-                        Label("پخش زنده", systemImage: "play.fill")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 30)
+                        Label(on && player.isPlaying ? "توقف" : "پخش زنده",
+                              systemImage: on && player.isPlaying ? "stop.fill" : "play.fill")
+                            .labelStyle(.titleAndIcon)
+                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    .buttonStyle(ProminentButtonStyle())
+                    .accessibilityAddTraits(.startsMediaSession)
                     .disabled(info.PlayURL.isEmpty)
 
                     if !info.programHome.isEmpty {
                         NavigationLink { HomeInfoView(url: info.programHome, title: info.name) } label: {
-                            Label("صفحه برنامه", systemImage: "info.circle")
-                                .frame(maxWidth: .infinity, minHeight: 30)
+                            Label("صفحهٔ برنامه", systemImage: "info.circle")
+                                .labelStyle(.titleAndIcon)
+                                .font(.vz(.subheadline, .semibold))
+                                .frame(minHeight: 44)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                    }
+                        .buttonStyle(.borderless)
+                        }
                 }
                 .padding(Theme.gutter)
+                .readableFrame(640)
+            }
+            .task {
+                // Read "next" again each time a programme starts.
+                while !Task.isCancelled {
+                    await loadNext()
+                    let wait = next.flatMap { Double($0.start) }.map { $0 / 1000 - Date().timeIntervalSince1970 } ?? 600
+                    try? await Task.sleep(for: .seconds(min(max(wait + 5, 30), 1800)))
+                }
             }
         }
+    }
+
+    private func loadNext() async {
+        guard let tab = channel?.tabs.first(where: { $0.type == "2" && !$0.feedAddress.isEmpty }),
+              let schedule = try? await API.get(Schedule.self, tab.feedAddress) else { return }
+        let ms = Date().timeIntervalSince1970 * 1000
+        next = schedule.EPGRecords.first { (Double($0.start) ?? 0) > ms }
     }
 }
 
 private struct ScheduleTab: View {
     let url: String
+    var channel: Channel?
+    @EnvironmentObject private var player: Player
 
     var body: some View {
         Loader(load: { try await API.get(Schedule.self, url) }) { schedule in
             if schedule.EPGRecords.isEmpty {
                 ContentUnavailableView("جدول پخش خالی است", systemImage: "calendar")
             } else {
+                ScrollViewReader { proxy in
                 List {
-                    ForEach(Array(schedule.EPGRecords.enumerated()), id: \.offset) { _, record in
+                    ForEach(Array(schedule.EPGRecords.enumerated()), id: \.offset) { index, record in
                         let live = record.status == "live"
+                        let saved = SavedItem(kind: .play, url: record.epgDesc, title: Format.dropLiveTag(record.programname),
+                                              subtitle: "جدول پخش", image: record.image)
+                        let on = player.isOn(saved)
+                        let liveOn = live && channel.map { player.isOn(channel: $0.id) } == true
                         AsyncButton {
-                            try await Playback.play(link: record.epgDesc)
+                            // The programme on air plays the live stream.
+                            if live, let channel {
+                                if liveOn { player.toggle() } else { try await Playback.playLive(channel) }
+                            } else if on { player.toggle() } else { try await Playback.play(link: record.epgDesc, source: saved) }
                         } label: {
                             HStack(spacing: 12) {
                                 Text(Format.time(epochMs: record.start))
-                                    .font(.callout.monospacedDigit())
-                                    .foregroundStyle(live ? Color.red : Color.secondary)
-                                    .frame(width: 52, alignment: .leading)
+                                    .font(.vz(.callout, live ? .bold : .regular))
+                                    .foregroundStyle(live ? Theme.live : Theme.secondaryText)
+                                    // Grows with the text instead of cutting "۲۲:۰۰" at large sizes.
+                                    .frame(minWidth: 52, alignment: .leading)
+                                    .fixedSize()
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(record.programname).font(.body.weight(live ? .semibold : .regular))
+                                    Text(Format.dropLiveTag(record.programname)).font(.vz(.body, live ? .semibold : .regular))
                                     if !record.programdesc1.isEmpty {
-                                        Text(record.programdesc1).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        Text(record.programdesc1).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
                                     }
                                 }
                                 Spacer(minLength: 0)
                                 if live {
-                                    Text("زنده")
-                                        .font(.caption.bold())
-                                        .padding(.horizontal, 8).padding(.vertical, 3)
-                                        .background(.red, in: Capsule())
-                                        .foregroundStyle(.white)
-                                } else {
-                                    Image(systemName: "play.circle").foregroundStyle(.tint)
+                                    LiveBadge(compact: true)
+                                } else if !record.epgDesc.isEmpty {
+                                    PlayGlyph(playing: player.isPlaying, active: on)
                                 }
                             }
+                            .frame(minHeight: 48)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(record.epgDesc.isEmpty)
+                        .disabled(record.epgDesc.isEmpty && !(live && channel != nil))
+                        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : "")
+                        .id(index)
                     }
                 }
-                .listStyle(.plain)
+                .listStyle(.insetGrouped)
+                .readableWidth()
+                .onAppear {
+                    // Open at what is on now, not at midnight.
+                    if let live = schedule.EPGRecords.firstIndex(where: { $0.status == "live" }) {
+                        proxy.scrollTo(live, anchor: .center)
+                    }
+                }
+                }
             }
         }
     }
@@ -273,7 +391,8 @@ private struct ProgramsTab: View {
                         .disabled(program.programHome.isEmpty)
                     }
                 }
-                .listStyle(.plain)
+                .listStyle(.insetGrouped)
+                .readableWidth()
             }
         }
     }
@@ -289,20 +408,20 @@ private struct TimeArchiveTab: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(archive.dateStr).font(.headline).padding(.horizontal, Theme.gutter)
+                        Text(Format.fa(archive.dateStr)).font(.vz(.headline)).padding(.horizontal, Theme.gutter)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
                             ForEach(Array(archive.items.enumerated()), id: \.offset) { _, slot in
                                 NavigationLink {
-                                    ArchivePartView(url: slot.TimeArchivePart, title: slot.timeStr)
+                                    ArchivePartView(url: slot.TimeArchivePart, title: Format.fa(slot.timeStr))
                                 } label: {
-                                    Text(slot.timeStr)
-                                        .font(.body.monospacedDigit().weight(.medium))
+                                    Text(Format.fa(slot.timeStr))
+                                        .font(.vz(.body, .medium))
                                         .frame(maxWidth: .infinity, minHeight: 48)
                                         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
                                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("ساعت \(slot.timeStr)")
+                                .accessibilityLabel("ساعت " + Format.fa(slot.timeStr))
                             }
                         }
                         .padding(.horizontal, Theme.gutter)
@@ -318,6 +437,7 @@ private struct TimeArchiveTab: View {
 private struct ArchivePartView: View {
     let url: String
     let title: String
+    @EnvironmentObject private var player: Player
 
     var body: some View {
         Loader(load: { try await API.get(TimeArchivePart.self, url) }) { part in
@@ -325,33 +445,39 @@ private struct ArchivePartView: View {
                 if !part.PlayUrlByTime.isEmpty {
                     Section {
                         AsyncButton {
-                            try await Playback.play(link: part.PlayUrlByTime)
+                            try await Playback.play(link: part.PlayUrlByTime,
+                                                    source: SavedItem(kind: .play, url: part.PlayUrlByTime, title: "آرشیو " + Format.fa(part.timeStr), subtitle: Format.fa(part.dateStr)))
                         } label: {
-                            Label("پخش از ساعت \(part.timeStr)", systemImage: "play.circle.fill")
+                            Label("پخش از ساعت " + Format.fa(part.timeStr), systemImage: "play.circle.fill")
                         }
                     }
                 }
                 Section("برنامه‌های این ساعت") {
                     ForEach(Array(part.programs.enumerated()), id: \.offset) { _, program in
+                        let saved = SavedItem(kind: .play, url: program.PlayUrl, title: program.progName, subtitle: "آرشیو", image: program.progCoverUrl)
+                        let on = player.isOn(saved)
                         AsyncButton {
-                            try await Playback.play(link: program.PlayUrl)
+                            if on { player.toggle() } else { try await Playback.play(link: program.PlayUrl, source: saved) }
                         } label: {
                             HStack(spacing: 12) {
-                                Artwork(link: program.progCoverUrl, title: program.progName, symbol: "mic.fill")
+                                Artwork(link: program.progCoverUrl, title: "", symbol: "mic.fill")
                                     .frame(width: 48, height: 48)
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(program.progName)
-                                    Text("\(program.progStart) · \(program.progDuration)")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .foregroundStyle(on ? Color.accentColor : Color.primary)
+                                    Text(Format.fa(program.progStart) + "، " + Format.fa(program.progDuration))
+                                        .font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
                                 }
                                 Spacer(minLength: 0)
-                                Image(systemName: "play.circle").foregroundStyle(.tint)
+                                PlayGlyph(playing: player.isPlaying, active: on)
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(program.PlayUrl.isEmpty)
+                        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : "")
+                        .accessibilityAddTraits(.startsMediaSession)
                     }
                 }
             }

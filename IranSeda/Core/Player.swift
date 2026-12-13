@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor
 final class Player: ObservableObject {
     static let shared = Player()
-    static let speeds: [Float] = [0.75, 1, 1.25, 1.5, 2]
+    static let speeds: [Float] = [0.75, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2]
 
     @Published private(set) var album: PlayerDetail?
     /// What was opened to start this playback (a book, a station…), for "now playing" marks in lists.
@@ -17,9 +17,14 @@ final class Player: ObservableObject {
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var sleepAt: Date?
+    /// Pause when the file that is playing ends, instead of at a set time.
+    @Published private(set) var sleepAtEndOfTrack = false
     @Published private(set) var rate: Float = 1
     /// True while the player is waiting for data, so the UI can show a spinner instead of "playing".
     @Published private(set) var isBuffering = false
+    /// Live radio: the programme on air now, kept current from the station's schedule.
+    @Published private(set) var liveTitle: String?
+    private var liveTask: Task<Void, Never>?
     /// Set when a file or stream cannot be played; the UI shows it once.
     @Published var failure: String?
 
@@ -29,9 +34,7 @@ final class Player: ObservableObject {
     private var itemObservation: NSKeyValueObservation?
     private var observers: [NSObjectProtocol] = []
     private var sleepTask: Task<Void, Never>?
-    #if os(iOS)
     private var artwork: MPMediaItemArtwork?
-    #endif
     private var lastSaved: Double = 0
     #if os(watchOS)
     /// The watch needs its audio route picked (headphones or speaker) before anything can play.
@@ -48,13 +51,17 @@ final class Player: ObservableObject {
         return album.items[index]
     }
     var isLive: Bool { album?.isLive ?? false }
-    var title: String { track.map { $0.name.isEmpty ? (album?.displayTitle ?? "") : $0.name } ?? "" }
+    var title: String {
+        if isLive, let liveTitle, !liveTitle.isEmpty { return liveTitle }
+        return track.map { $0.name.isEmpty ? (album?.displayTitle ?? "") : $0.name } ?? ""
+    }
     var subtitle: String {
         guard let album else { return "" }
         return album.displayTitle == title ? album.chTitle : album.displayTitle
     }
     var hasNext: Bool { (album?.items.count ?? 0) > index + 1 }
-    var hasPrevious: Bool { index > 0 }
+    /// "Previous" restarts the part after its first seconds, as in Music and Podcasts.
+    var hasPrevious: Bool { index > 0 || (!isLive && position > 3) }
     var progress: Double { duration > 0 ? min(max(position / duration, 0), 1) : 0 }
 
     private init() {
@@ -63,7 +70,8 @@ final class Player: ObservableObject {
         #if os(watchOS)
         configureWatchSession()
         #else
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        // Long-form spoken audio, as Podcasts and Books: AirPlay and route sharing follow the user.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
         #endif
         timeObserver = av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 2), queue: .main) { [weak self] time in
             Task { @MainActor in self?.tick(time.seconds) }
@@ -97,7 +105,11 @@ final class Player: ObservableObject {
             let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
             Task { @MainActor in
                 guard let self else { return }
-                self.isBuffering = waiting && self.isPlaying
+                let buffering = waiting && self.isPlaying
+                if buffering != self.isBuffering {
+                    self.isBuffering = buffering
+                    self.updateNowPlaying()
+                }
             }
         }
         setUpRemoteCommands()
@@ -108,7 +120,8 @@ final class Player: ObservableObject {
         isPlaying = false
         isBuffering = false
         failure = isLive ? "پخش زنده این شبکه در دسترس نیست." : "پخش این فایل ممکن نشد."
-        if let message, !message.isEmpty { failure = (failure ?? "") + "\n" + message }
+        // The system's own error text is English (iOS has no Persian), so it is not shown.
+        _ = message
         updateNowPlaying()
     }
 
@@ -120,12 +133,11 @@ final class Player: ObservableObject {
         position = 0
         album = detail
         self.source = source
-        #if os(iOS)
         artwork = nil
-        #endif
         loadArtwork(detail.cover)
         if let source { Library.shared.addRecent(source) }
         start(index: first)
+        followLiveSchedule()
     }
 
     private func start(index newIndex: Int) {
@@ -196,7 +208,10 @@ final class Player: ObservableObject {
     }
 
     func next() { if hasNext { start(index: index + 1) } }
-    func previous() { if hasPrevious { start(index: index - 1) } }
+    func previous() {
+        if !isLive && position > 3 { seek(to: 0) }
+        else if index > 0 { start(index: index - 1) }
+    }
     func jump(to newIndex: Int) { start(index: newIndex) }
 
     func seek(to seconds: Double) {
@@ -210,7 +225,9 @@ final class Player: ObservableObject {
     func skip(_ delta: Double) { seek(to: position + delta) }
 
     func setRate(_ newRate: Float) {
+        if newRate != rate { Haptics.selection() }
         rate = newRate
+        av.defaultRate = newRate
         UserDefaults.standard.set(newRate, forKey: "player.rate")
         if isPlaying, !isLive { av.rate = newRate }
         updateNowPlaying()
@@ -225,8 +242,14 @@ final class Player: ObservableObject {
         itemObservation = nil
         album = nil
         source = nil
+        liveTask?.cancel()
+        liveTitle = nil
         sleep(afterMinutes: nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        // Let music or a podcast that was playing before carry on.
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
     }
 
     private func tick(_ seconds: Double) {
@@ -242,6 +265,19 @@ final class Player: ObservableObject {
         if let track { ResumeSync.remove(resumeKey(track)) }
         lastSaved = 0
         position = 0
+        if sleepAtEndOfTrack {
+            sleepAtEndOfTrack = false
+            if hasNext {
+                // Stop at the start of the next file, so it begins there next time.
+                start(index: index + 1)
+                pause()
+                saveTrackIndex()
+            } else {
+                isPlaying = false
+                updateNowPlaying()
+            }
+            return
+        }
         if hasNext {
             start(index: index + 1)
         } else {
@@ -269,14 +305,30 @@ final class Player: ObservableObject {
 
     func sleep(afterMinutes minutes: Int?) {
         sleepTask?.cancel()
+        sleepAtEndOfTrack = false
+        av.volume = 1
         guard let minutes else { sleepAt = nil; return }
         sleepAt = Date().addingTimeInterval(Double(minutes) * 60)
         sleepTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(minutes) * 60 * 1_000_000_000)
+            let fade: Double = 8
+            try? await Task.sleep(nanoseconds: UInt64(max(Double(minutes) * 60 - fade, 0) * 1_000_000_000))
+            // Fade out over a few seconds rather than cutting off mid-sentence.
+            for step in 1...16 {
+                guard !Task.isCancelled, let self else { return }
+                self.av.volume = Float(1 - Double(step) / 16)
+                try? await Task.sleep(nanoseconds: UInt64(fade / 16 * 1_000_000_000))
+            }
             guard !Task.isCancelled, let self else { return }
             self.pause()
+            self.av.volume = 1
             self.sleepAt = nil
         }
+    }
+
+    /// Pause when this file ends.
+    func sleepAtTrackEnd() {
+        sleep(afterMinutes: nil)
+        sleepAtEndOfTrack = true
     }
 
     // MARK: Resume positions
@@ -299,6 +351,26 @@ final class Player: ObservableObject {
             let done = (Double(index) + min(position / duration, 1)) / Double(album.items.count)
             ResumeSync.set(done, forKey: Self.progressKey(source))
         }
+        saveTrackIndex()
+    }
+
+    private func saveTrackIndex() {
+        guard let source, !isLive, !Demo.isOn else { return }
+        ResumeSync.set(Double(index + 1), forKey: Self.trackKey(source))
+    }
+
+    private static func trackKey(_ item: SavedItem) -> String { "resume.track." + item.id }
+
+    /// Which file of a book you were on, if you started it.
+    static func resumeIndex(for item: SavedItem) -> Int? {
+        if Demo.isOn { return progress(for: item) == nil ? nil : 1 }
+        let v = Int(UserDefaults.standard.double(forKey: trackKey(item)))
+        return v > 0 ? v - 1 : nil
+    }
+
+    /// True when this book (or episode) is the one loaded in the player.
+    func isOn(_ item: SavedItem) -> Bool {
+        album != nil && source?.id == item.id
     }
 
     private static func progressKey(_ item: SavedItem) -> String { "resume.progress." + item.id }
@@ -363,6 +435,21 @@ final class Player: ObservableObject {
             Task { @MainActor in self?.seek(to: target) }
             return .success
         }
+        // Live radio stops rather than pauses, as in the app: the lock screen shows the same stop symbol.
+        center.stopCommand.addTarget { [weak self] _ in
+            Task { @MainActor in if self?.isPlaying == true { self?.toggle() } }
+            return .success
+        }
+        // Speed from the lock screen, CarPlay and the watch.
+        center.changePlaybackRateCommand.supportedPlaybackRates = Player.speeds.map { NSNumber(value: $0) }
+        center.changePlaybackRateCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackRateCommandEvent else { return .commandFailed }
+            let rate = event.playbackRate
+            Task { @MainActor in
+                if let nearest = Player.speeds.min(by: { abs($0 - rate) < abs($1 - rate) }) { self?.setRate(nearest) }
+            }
+            return .success
+        }
     }
 
     private func updateNowPlaying() {
@@ -372,19 +459,31 @@ final class Player: ObservableObject {
         center.skipForwardCommand.isEnabled = !isLive
         center.skipBackwardCommand.isEnabled = !isLive
         center.changePlaybackPositionCommand.isEnabled = !isLive
-        center.nextTrackCommand.isEnabled = hasNext
-        center.previousTrackCommand.isEnabled = hasPrevious
+        // As in Podcasts: the lock screen and AirPods skip ±15 s rather than jumping a whole part.
+        center.nextTrackCommand.isEnabled = false
+        center.previousTrackCommand.isEnabled = false
+        center.changePlaybackRateCommand.isEnabled = !isLive
+        center.pauseCommand.isEnabled = !isLive
+        center.stopCommand.isEnabled = isLive
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
             MPMediaItemPropertyAlbumTitle: subtitle,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(isLive ? 1 : rate) : 0.0,
+            // Zero while buffering, so the lock-screen clock does not run during a stall.
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying && !isBuffering ? Double(isLive ? 1 : rate) : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(isLive ? 1 : rate),
             MPNowPlayingInfoPropertyIsLiveStream: isLive,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
+        // The narrator (or the station) shows as the artist line.
+        let artist = isLive ? (source?.title ?? album?.chTitle ?? "") : (source.flatMap { CreditStore.cachedVoiceLine($0.url) } ?? album?.chTitle ?? "")
+        if !artist.isEmpty { info[MPMediaItemPropertyArtist] = artist }
+        if let count = album?.items.count, count > 1 {
+            info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = index
+            info[MPNowPlayingInfoPropertyPlaybackQueueCount] = count
+        }
         if !isLive, duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
-        #if os(iOS)
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
-        #endif
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
@@ -426,15 +525,54 @@ final class Player: ObservableObject {
     }
     #endif
 
+    /// While a station plays, the title follows its schedule, so the lock screen, CarPlay and the
+    /// watch show what is on air now, not what was on when play was pressed.
+    private func followLiveSchedule() {
+        liveTask?.cancel()
+        liveTitle = nil
+        guard isLive, let source, source.kind == .channel, !Demo.isOn else { return }
+        let id = source.ref
+        liveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let list = try? await API.get(RadioList.self, API.radioPath),
+                      let channel = list.channels.first(where: { $0.id == id }),
+                      let tab = channel.tabs.first(where: { $0.type == "2" && !$0.feedAddress.isEmpty }),
+                      let schedule = try? await API.get(Schedule.self, tab.feedAddress) else { return }
+                let records = schedule.EPGRecords
+                let now = Date().timeIntervalSince1970 * 1000
+                let i = records.lastIndex { (Double($0.start) ?? .infinity) <= now }
+                if let i, let self, !Task.isCancelled {
+                    self.liveTitle = Format.dropLiveTag(records[i].programname)
+                    self.updateNowPlaying()
+                }
+                let next = i.flatMap { records.indices.contains($0 + 1) ? Double(records[$0 + 1].start) : nil }
+                let wait = next.map { $0 / 1000 - Date().timeIntervalSince1970 + 5 } ?? 900
+                try? await Task.sleep(for: .seconds(min(max(wait, 30), 3600)))
+            }
+        }
+    }
+
+    /// The cover for the lock screen, Control Center, CarPlay and the watch's own Now Playing.
     private func loadArtwork(_ link: String) {
-        #if os(iOS)
-        guard !Demo.isOn, let url = API.resolve(link) else { return }
+        guard !Demo.isOn else { return }
         Task { [weak self] in
-            guard let image = await ImageStore.shared.image(for: url) else { return }
+            var image: UIImage?
+            if let url = API.resolve(link) { image = await ImageStore.shared.image(for: url) }
+            // No cover: the app's own girih tile, rather than a blank grey square on the lock screen.
+            if image == nil { image = self?.placeholderArt() }
+            guard let image else { return }
             self?.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             self?.updateNowPlaying()
         }
-        #endif
+    }
+
+    private func placeholderArt() -> UIImage? {
+        let tile = Artwork(link: "", title: album?.displayTitle ?? "",
+                           symbol: isLive ? "dot.radiowaves.left.and.right" : "headphones")
+            .frame(width: 600, height: 600)
+        let renderer = ImageRenderer(content: tile)
+        renderer.scale = 1
+        return renderer.uiImage
     }
 }
 
@@ -457,7 +595,13 @@ enum Playback {
             guard let channel = list.channels.first(where: { $0.id == item.ref }) else { throw API.Failure.empty }
             try await playLive(channel)
         case .detail, .play:
-            try await play(link: item.url, source: item)
+            // Go on with the part you were in (finished books start again at the first real part).
+            let detail = try await API.get(PlayerDetail.self, item.url)
+            guard !detail.items.isEmpty else { throw API.Failure.empty }
+            let first = detail.items.count > 1 && detail.items[0].name.contains("نمونه") ? 1 : 0
+            let finished = (Player.progress(for: item) ?? 0) >= 0.99
+            let resume = Player.resumeIndex(for: item).flatMap { detail.items.indices.contains($0) ? $0 : nil }
+            Player.shared.play(detail, at: finished ? first : (resume ?? first), source: item)
         case .home:
             throw API.Failure.empty   // a series has no single thing to play
         }

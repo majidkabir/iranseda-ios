@@ -26,9 +26,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let favorites = CPListTemplate(title: "علاقه‌مندی‌ها", sections: [savedSection(Library.shared.favorites)])
         favorites.tabImage = UIImage(systemName: "heart.fill")
         favorites.emptyViewTitleVariants = ["هنوز چیزی اضافه نکرده‌اید"]
-        let recents = CPListTemplate(title: "اخیر", sections: [savedSection(Library.shared.recents)])
+        let recents = CPListTemplate(title: "تاریخچه", sections: [savedSection(Library.shared.recents)])
         recents.tabImage = UIImage(systemName: "clock")
-        recents.emptyViewTitleVariants = ["هنوز چیزی گوش نکرده‌اید"]
+        recents.emptyViewTitleVariants = ["هنوز چیزی نشنیده‌اید"]
 
         let tabs = CPTabBarTemplate(templates: [favorites, stations, recents])
         _ = try? await interfaceController?.setRootTemplate(tabs, animated: false)
@@ -39,7 +39,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             }
             stations.updateSections([CPListSection(items: Array(items))])
         } else {
-            stations.emptyViewTitleVariants = ["بارگیری نشد"]
+            stations.emptyViewTitleVariants = ["فهرست شبکه‌ها بار نشد"]
         }
     }
 

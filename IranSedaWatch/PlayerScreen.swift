@@ -8,11 +8,16 @@ struct PlayerScreen: View {
 
     var body: some View {
         TabView {
-            PlayerControls()
             if !Demo.isOn {
-                // The system's own Now Playing view: Digital Crown volume and the output picker.
+                // First: the system's own Now Playing view, so the Digital Crown sets the volume
+                // and the output can be picked straight away.
                 NowPlayingView()
             }
+            PlayerControls()
+                // The item's own colour behind the controls, not whatever screen is underneath.
+                .containerBackground(Theme.tint(for: player.album?.displayTitle ?? "",
+                                                symbol: player.isLive ? "dot.radiowaves.left.and.right" : "headphones").gradient,
+                                     for: .tabView)
             PlayerOptions()
         }
         .tabViewStyle(.verticalPage)
@@ -21,39 +26,43 @@ struct PlayerScreen: View {
 
 private struct PlayerControls: View {
     @EnvironmentObject private var player: Player
+    @ScaledMetric(relativeTo: .body) private var skipSize: CGFloat = 26
 
     var body: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Artwork(link: player.album?.cover ?? "", title: player.subtitle,
-                        symbol: player.isLive ? "dot.radiowaves.left.and.right" : "headphones")
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(player.title).font(.footnote.weight(.semibold)).lineLimit(2)
-                    Text(player.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
+            // The title gets the full width; the cover is already the system Now Playing page.
+            VStack(alignment: .leading, spacing: 1) {
+                Text(Format.dropLiveTag(player.title)).font(.vz(.footnote, .semibold)).lineLimit(2)
+                Text(player.subtitle).font(.vz(.caption2)).foregroundStyle(.secondary).lineLimit(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if player.isLive {
-                Label("پخش زنده", systemImage: "circle.fill")
-                    .font(.caption2.bold())
-                    .foregroundStyle(.red)
+                LiveBadge(compact: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                VStack(spacing: 2) {
-                    ProgressView(value: player.progress)
-                        .tint(.accentColor)
+                VStack(spacing: 3) {
+                    ProgressLine(value: player.progress).frame(height: 4)
+                        .accessibilityHidden(false)
+                        .accessibilityElement()
+                        .accessibilityLabel("موقعیت پخش")
+                        .accessibilityValue(Format.spoken(player.position) + " از " + Format.spoken(player.duration))
+                        .accessibilityAdjustableAction { direction in
+                            switch direction {
+                            case .increment: player.skip(15)
+                            case .decrement: player.skip(-15)
+                            @unknown default: break
+                            }
+                        }
                     HStack {
                         Text(Format.clock(player.position))
                         Spacer()
-                        Text("-" + Format.clock(max(player.duration - player.position, 0)))
+                        Text("−" + Format.clock(max(player.duration - player.position, 0)))
                     }
-                    .font(.system(size: 11).monospacedDigit())
+                    .font(.vz(.caption2))
                     .foregroundStyle(.secondary)
                 }
-                // Time runs left to right, as on every player.
+                // One timeline direction with the transport row, as on iPhone.
                 .environment(\.layoutDirection, .leftToRight)
             }
 
@@ -65,32 +74,36 @@ private struct PlayerControls: View {
                     playButton
                     Spacer()
                 } else {
-                    control("gobackward.15", label: "۱۵ ثانیه عقب") { player.skip(-15) }
+                    skip(forward: false)
                     Spacer(minLength: 0)
                     playButton
                     Spacer(minLength: 0)
-                    control("goforward.15", label: "۱۵ ثانیه جلو") { player.skip(15) }
+                    skip(forward: true)
                 }
             }
             .environment(\.layoutDirection, .leftToRight)
 
             if !player.isLive, (player.album?.items.count ?? 0) > 1 {
                 HStack {
-                    control("backward.end.fill", label: "قبلی", small: true) { player.previous() }
+                    control("backward.end.fill", label: "بخش قبلی") { player.previous() }
                         .disabled(!player.hasPrevious)
                     Spacer()
-                    Text(Format.fa(player.index + 1) + " از " + Format.fa(player.album?.items.count ?? 0))
-                        .font(.caption2.monospacedDigit())
+                    Text("بخش " + Format.fa(player.index + 1) + " از " + Format.fa(player.album?.items.count ?? 0))
+                        .font(.vz(.caption2))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    control("forward.end.fill", label: "بعدی", small: true) { player.next() }
+                    control("forward.end.fill", label: "بخش بعدی") { player.next() }
                         .disabled(!player.hasNext)
                 }
                 .environment(\.layoutDirection, .leftToRight)
             }
         }
         .padding(.horizontal, 4)
-        .padding(.top, 14)
+        // Clear of the sheet's close button, which sits in the top corner.
+        .padding(.top, 28)
+        // Clear of the page dots on the right edge (leading in right-to-left).
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
     }
 
     private var playButton: some View {
@@ -99,32 +112,54 @@ private struct PlayerControls: View {
             player.toggle()
         } label: {
             ZStack {
-                Circle().fill(Color.accentColor)
+                Circle().fill(Theme.accentFill)
                 if player.isBuffering {
                     ProgressView().tint(.white)
                 } else {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title2.weight(.bold))
+                    Image(systemName: player.isPlaying ? (player.isLive ? "stop.fill" : "pause.fill") : "play.fill")
+                        .font(.vz(.title2, .bold))
                         .foregroundStyle(.white)
                 }
             }
             .frame(width: 58, height: 58)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(player.isPlaying ? "توقف" : "پخش")
+        // Double tap (pinch twice) plays and pauses.
+        .modifier(PrimaryDoubleTap())
+        .accessibilityLabel(player.isPlaying ? (player.isLive ? "توقف" : "مکث") : "پخش")
+        .accessibilityAddTraits(.startsMediaSession)
     }
 
-    private func control(_ symbol: String, label: String, small: Bool = false, action: @escaping () -> Void) -> some View {
+    /// Transport controls are a universal sign and are never mirrored, as on iPhone.
+    private func control(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button {
             Haptics.tap()
             action()
         } label: {
             Image(systemName: symbol)
-                .font(small ? .footnote : .title3)
-                .frame(width: small ? 32 : 44, height: small ? 28 : 44)
+                .font(.vz(.body))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+
+    private func skip(forward: Bool) -> some View {
+        Button {
+            Haptics.tap()
+            player.skip(forward ? 15 : -15)
+        } label: {
+            ZStack {
+                Image(systemName: forward ? "goforward" : "gobackward")
+                    .font(.system(size: min(skipSize, 34)))
+                Text("۱۵").font(.custom("Vazirmatn-Bold", fixedSize: max(min(skipSize, 34) * 0.36, 11))).offset(y: 1)
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(forward ? "۱۵ ثانیه جلو" : "۱۵ ثانیه عقب")
     }
 }
 
@@ -135,7 +170,7 @@ private struct PlayerOptions: View {
     var body: some View {
         List {
             if let album = player.album, album.items.count > 1 {
-                Section("فایل‌ها") {
+                Section("بخش‌ها") {
                     ForEach(Array(album.items.enumerated()), id: \.offset) { index, track in
                         Button {
                             Haptics.tap()
@@ -143,12 +178,12 @@ private struct PlayerOptions: View {
                         } label: {
                             HStack {
                                 Text(track.name.isEmpty ? album.displayTitle : track.name)
-                                    .font(.footnote.weight(index == player.index ? .semibold : .regular))
+                                    .font(.vz(.footnote, index == player.index ? .semibold : .regular))
                                     .foregroundStyle(index == player.index ? Color.accentColor : Color.primary)
                                     .lineLimit(2)
                                 Spacer(minLength: 0)
                                 if index == player.index {
-                                    Image(systemName: "speaker.wave.2.fill").font(.caption2).foregroundStyle(Color.accentColor)
+                                    Image(systemName: "speaker.wave.2.fill").font(.vz(.caption2)).foregroundStyle(Color.accentColor)
                                 }
                             }
                         }
@@ -159,16 +194,24 @@ private struct PlayerOptions: View {
                 Section("سرعت") {
                     Picker("سرعت پخش", selection: Binding(get: { player.rate }, set: { player.setRate($0) })) {
                         ForEach(Player.speeds, id: \.self) { speed in
-                            Text(Format.fa(String(format: "%g", speed)) + "×").tag(speed)
+                            Text(Format.fa(String(format: "%g", speed)).replacingOccurrences(of: ".", with: "٫") + "×").tag(speed)
                         }
                     }
                 }
             }
-            Section("خواب") {
+            Section("زمان‌سنج خواب") {
                 if let until = player.sleepAt {
-                    Button("لغو (" + Format.fa(until.formatted(date: .omitted, time: .shortened)) + ")") { player.sleep(afterMinutes: nil) }
+                    Button("لغو (" + Format.clockTime(until) + ")") { player.sleep(afterMinutes: nil) }
+                } else if player.sleepAtEndOfTrack {
+                    Button("لغو (پایان همین بخش)") { player.sleep(afterMinutes: nil) }
                 } else {
-                    ForEach([15, 30, 60], id: \.self) { minutes in
+                    if !player.isLive {
+                        Button("پایان همین بخش") {
+                            Haptics.tap()
+                            player.sleepAtTrackEnd()
+                        }
+                    }
+                    ForEach([15, 30, 45, 60], id: \.self) { minutes in
                         Button(Format.fa(minutes) + " دقیقه") {
                             Haptics.tap()
                             player.sleep(afterMinutes: minutes)
@@ -177,11 +220,22 @@ private struct PlayerOptions: View {
                 }
             }
             Section {
-                Button("توقف پخش", role: .destructive) {
+                Button("پایان پخش", role: .destructive) {
                     player.stop()
                     nav.showPlayer = false
                 }
             }
+        }
+    }
+}
+
+/// watchOS 11's double tap, on the one control that matters most.
+private struct PrimaryDoubleTap: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(watchOS 11, *) {
+            content.handGestureShortcut(.primaryAction)
+        } else {
+            content
         }
     }
 }
