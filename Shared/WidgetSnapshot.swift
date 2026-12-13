@@ -20,6 +20,10 @@ struct WidgetSnapshot: Codable {
 
     var recent: Entry?
     var stations: [Entry] = []
+    /// The entry that is playing now, if any (optional, so older saved snapshots still decode).
+    var playingID: String?
+    /// How much of `recent` is heard, for the Lock Screen gauge.
+    var progress: Double?
 
     static let group = "group.com.majidkabir.iranseda"
     static let scheme = "sedaplus"
@@ -43,5 +47,6 @@ struct WidgetSnapshot: Codable {
             Entry(id: "a", title: "رادیو پیام", subtitle: "", isStation: true),
             Entry(id: "b", title: "رادیو ایران", subtitle: "", isStation: true),
             Entry(id: "c", title: "رادیو نمایش", subtitle: "", isStation: true),
-        ])
+        ],
+        progress: 0.4)
 }

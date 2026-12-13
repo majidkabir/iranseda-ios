@@ -28,7 +28,13 @@ struct MiniPlayer: View {
                         if compact {
                             EmptyView()
                         } else if player.isLive {
-                            LiveBadge(compact: true)
+                            // The programme is the title; the station goes beside the badge.
+                            HStack(spacing: 4) {
+                                LiveBadge(compact: true)
+                                if !typeSize.isAccessibilitySize, let station = player.source?.title ?? player.album?.chTitle, !station.isEmpty {
+                                    Text("· " + station).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
                         } else if !typeSize.isAccessibilitySize {
                             // .secondary is vibrant on the accessory's glass.
                             Text(player.subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
@@ -40,6 +46,7 @@ struct MiniPlayer: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("پخش‌کننده: \(Format.dropLiveTag(player.title))")
+            .accessibilityValue(miniValue)
             .accessibilityHint("پخش‌کننده را باز می‌کند")
             .accessibilityAction(named: "۱۵ ثانیه عقب") { if !player.isLive { player.skip(-15) } }
             .accessibilityShowsLargeContentViewer {
@@ -57,7 +64,7 @@ struct MiniPlayer: View {
                     // How far into the file: a thin ring around play/pause (clear of the title's descenders).
                     if !player.isLive {
                         ZStack {
-                            Circle().stroke(.quaternary, lineWidth: 2.5)
+                            Circle().stroke(Color.primary.opacity(0.18), lineWidth: 2.5)
                             Circle().trim(from: 0, to: max(0.01, player.progress))
                                 .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
@@ -109,7 +116,7 @@ struct MiniPlayer: View {
         .padding(.vertical, style == .accessory ? 0 : 6)
         .background {
             if style == .floating {
-                Capsule().fill(.regularMaterial).shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+                Capsule().fill(.thickMaterial).shadow(color: .black.opacity(0.12), radius: 12, y: 4)
             }
         }
         // Swipe up opens the player, like Apple Music.
@@ -118,6 +125,15 @@ struct MiniPlayer: View {
         })
         // A bar this small grows only so far; long-press shows the large content viewer, and the player itself scales fully.
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    /// What VoiceOver adds after the title: the book or station, and how far along.
+    private var miniValue: String {
+        if player.isLive {
+            return ["پخش زنده", player.source?.title ?? player.album?.chTitle ?? ""].filter { !$0.isEmpty }.joined(separator: "، ")
+        }
+        let heard = player.progress > 0.01 ? Format.fa(Int(player.progress * 100)) + "٪ شنیده‌شده" : ""
+        return [player.subtitle, heard].filter { !$0.isEmpty }.joined(separator: "، ")
     }
 }
 
@@ -158,7 +174,6 @@ struct NowPlayingView: View {
     @EnvironmentObject private var nav: AppNav
     @State private var tint: Color = .clear
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .title3) private var routeSize: CGFloat = 24
     @ScaledMetric(relativeTo: .largeTitle) private var playSize: CGFloat = 76
     @ScaledMetric(relativeTo: .title2) private var skipSize: CGFloat = 34
     @ScaledMetric(relativeTo: .title3) private var optionSize: CGFloat = 22
@@ -189,10 +204,9 @@ struct NowPlayingView: View {
                         }
                         .padding(.horizontal, 48)
                     } else if typeSize.isAccessibilitySize {
-                        // Very large text: everything scrolls, with a smaller picture.
+                        // Very large text: the room goes to the title and controls; the picture steps aside.
                         ScrollView {
                             VStack(spacing: 20) {
-                                artwork(max: 160)
                                 controls
                             }
                             .padding(.horizontal, 20)
@@ -215,9 +229,14 @@ struct NowPlayingView: View {
                 .frame(width: geo.size.width, height: geo.size.height)
             }
             .background { background.ignoresSafeArea() }
+            .modifier(SwipeDownToClose(close: { dismiss() }))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { moreMenu }
-                // Full screen has no sheet grabber: a close button (swipe down also closes it).
+                // At the largest text sizes the heart joins the top bar instead of floating beside a long title.
+                if typeSize.isAccessibilitySize, let source = player.source {
+                    ToolbarItem(placement: .topBarTrailing) { FavoriteButton(item: source) }
+                }
+                // Full screen has no sheet grabber: a close button (swiping down also closes it).
                 ToolbarItem(placement: .topBarLeading) {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.down").font(.body.weight(.semibold))
@@ -269,7 +288,7 @@ struct NowPlayingView: View {
             if player.isLive {
                 LiveNowNext().padding(.top, 16)
             } else {
-                scrubber.padding(.top, 20)
+                scrubber.padding(.top, 12)
             }
             transport.padding(.top, 6)
             // The system volume slider draws nothing in the simulator, so demo screenshots leave it out.
@@ -283,8 +302,8 @@ struct NowPlayingView: View {
     /// Title and where it comes from. Tapping either opens that book or station.
     private var header: some View {
         let big = typeSize.isAccessibilitySize
-        // The heart stays beside the title at every text size.
-        return HStack(alignment: big ? .top : .center, spacing: 12) {
+        // The heart sits beside the title, top-aligned; at the largest sizes it moves to the top bar.
+        return HStack(alignment: .top, spacing: 12) {
             Button {
                 openSource()
             } label: {
@@ -315,12 +334,13 @@ struct NowPlayingView: View {
             .accessibilityAddTraits(.isHeader)
             .accessibilityHint(player.source == nil ? "" : "صفحهٔ آن را باز می‌کند")
 
-            if let source = player.source {
-                // A plain heart beside the title, as in Music: no disc to outweigh the title.
+            if let source = player.source, !big {
+                // The heart on the same glass disc as the top bar's buttons, level with the title.
                 FavoriteButton(item: source)
-                    .font(.title2)
+                    .font(.title3)
                     .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                    .modifier(GlassCircle())
+                    .contentShape(Circle())
             }
         }
     }
@@ -335,12 +355,14 @@ struct NowPlayingView: View {
                      onEnd: { value in
                          player.seek(to: value)
                          dragValue = nil
-                     })
+                     },
+                     onCancel: { dragValue = nil })
             .accessibilityElement()
             .accessibilityLabel("موقعیت پخش")
             .accessibilityValue(Format.spoken(shown) + " از " + Format.spoken(player.duration)
                                 + ((player.album?.items.count ?? 0) > 1 ? "، بخش " + Format.fa(player.index + 1) + " از " + Format.fa(player.album?.items.count ?? 0) : "")
-                                + "، " + Format.spoken(max(player.duration - shown, 0)) + " مانده")
+                                + "، " + Format.spoken(max(player.duration - shown, 0) / Double(player.rate)) + " مانده"
+                                + (player.rate != 1 ? " با سرعت " + Self.speedLabel(player.rate, sign: false) + " برابر" : ""))
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment: player.skip(15)
@@ -459,13 +481,26 @@ struct NowPlayingView: View {
             }
 
             Menu {
+                if player.sleepAt != nil {
+                    // Running out mid-sentence: add a little more.
+                    Button { Haptics.success(); player.extendSleep(by: 15) } label: {
+                        Label("۱۵ دقیقهٔ دیگر", systemImage: "plus.circle")
+                    }
+                    Divider()
+                }
                 if !player.isLive {
-                    Button { player.sleepAtTrackEnd() } label: {
-                        Label("پایان همین بخش", systemImage: "text.badge.checkmark")
+                    Button { Haptics.success(); player.sleepAtTrackEnd() } label: {
+                        Label("پایان همین بخش", systemImage: player.sleepAtEndOfTrack ? "checkmark" : "text.badge.checkmark")
                     }
                 }
                 ForEach(sleepOptions, id: \.self) { minutes in
-                    Button(Format.fa(minutes) + " دقیقه") { player.sleep(afterMinutes: minutes) }
+                    Button { Haptics.success(); player.sleep(afterMinutes: minutes) } label: {
+                        if player.sleepMinutes == minutes && player.sleepAt != nil {
+                            Label(Format.fa(minutes) + " دقیقه", systemImage: "checkmark")
+                        } else {
+                            Text(Format.fa(minutes) + " دقیقه")
+                        }
+                    }
                 }
                 if player.sleepAt != nil || player.sleepAtEndOfTrack {
                     Button("خاموش کردن زمان‌سنج", role: .destructive) { player.sleep(afterMinutes: nil) }
@@ -477,7 +512,9 @@ struct NowPlayingView: View {
             .accessibilityValue(player.sleepAt.map { "تا " + Format.clockTime($0) } ?? (player.sleepAtEndOfTrack ? "تا پایان همین بخش" : "خاموش"))
 
             VStack(spacing: 4) {
-                RoutePicker().frame(width: min(routeSize, 34), height: min(routeSize, 34)).frame(minHeight: 28)
+                // The system draws its glyph at about three quarters of the view: sized up to match the other options.
+                RoutePicker().frame(width: min(optionSize, 34) * 1.35, height: min(optionSize, 34) * 1.35)
+                    .frame(height: min(optionSize, 34) + 6)
                 Text("خروجی صدا").font(.vz(.footnote)).foregroundStyle(.primary.opacity(0.7))
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.center)
             }
@@ -533,11 +570,9 @@ struct NowPlayingView: View {
     /// The book or station page opens in its own tab, not inside the player sheet.
     private func openSource() {
         guard let source = player.source else { return }
+        // Pushed in the tab once the player has finished closing (the cover's onDismiss).
+        nav.afterPlayerCloses = source
         dismiss()
-        Task {
-            try? await Task.sleep(for: .milliseconds(350))
-            nav.pendingPage = source
-        }
     }
 
     private func option(symbol: String? = nil, text: String? = nil, caption: String) -> some View {
@@ -718,42 +753,23 @@ private extension UIImage {
     }
 }
 
-/// The files of the item that is playing.
+/// The files of the item that is playing, opened at the part you are on.
 private struct QueueView: View {
     @EnvironmentObject private var player: Player
+    @EnvironmentObject private var downloads: DownloadStore
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            List {
-                if let album = player.album {
-                    ForEach(Array(album.items.enumerated()), id: \.offset) { index, track in
-                        let current = index == player.index
-                        Button {
-                            Haptics.tap()
-                            player.jump(to: index)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: current ? "waveform" : "play.fill")
-                                    .accessibilityHidden(true)
-                                    .waving(current && player.isPlaying)
-                                    .font(.vz(.footnote))
-                                    .foregroundStyle(current ? Color.accentColor : Color.secondary)
-                                    .frame(width: 24)
-                                Text(track.name.isEmpty ? Format.fa(index + 1) : track.name)
-                                    .font(.vz(.body, current ? .semibold : .regular))
-                                    .foregroundStyle(current ? Color.accentColor : Color.primary)
-                                Spacer(minLength: 0)
-                                Text(Format.duration(ms: track.duration))
-                                    .font(.vz(.caption))
-                                    .foregroundStyle(Theme.secondaryText)
-                            }
-                            .contentShape(Rectangle())
+            ScrollViewReader { proxy in
+                List {
+                    if let album = player.album {
+                        ForEach(Array(album.items.enumerated()), id: \.offset) { index, track in
+                            row(index: index, track: track).id(index)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityValue(current ? (player.isPlaying ? "در حال پخش" : "متوقف") : Format.spoken((Double(track.duration) ?? 0) / 1000))
                     }
                 }
+                .onAppear { proxy.scrollTo(player.index, anchor: .center) }
             }
             .navigationTitle("بخش‌ها")
             .navigationBarTitleDisplayMode(.inline)
@@ -762,6 +778,62 @@ private struct QueueView: View {
             }
         }
         .environment(\.layoutDirection, .rightToLeft)
+    }
+
+    private func row(index: Int, track: Track) -> some View {
+        let current = index == player.index
+        let total = (Double(track.duration) ?? 0) / 1000
+        let heard = current ? nil : player.resumePosition(for: track).flatMap { $0 > 5 ? $0 : nil }
+        // Length, or what is left of a part already started.
+        let length = total > 0 && heard != nil ? Format.length(seconds: max(total - (heard ?? 0), 0)) + " مانده" : Format.duration(ms: track.duration)
+        return Button {
+            Haptics.tap()
+            player.jump(to: index)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: current ? "waveform" : "play.fill")
+                    .accessibilityHidden(true)
+                    .waving(current && player.isPlaying)
+                    .font(.vz(.footnote))
+                    .foregroundStyle(current ? Color.accentColor : Color.secondary)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(track.name.isEmpty ? Format.fa(index + 1) : track.name)
+                        .font(.vz(.body, current ? .semibold : .regular))
+                        .foregroundStyle(current ? Color.accentColor : Color.primary)
+                    if let heard, total > 0 { RowProgress(value: heard / total) }
+                }
+                Spacer(minLength: 0)
+                if downloads.isDownloaded(track) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.vz(.caption))
+                        .foregroundStyle(Theme.secondaryText)
+                        .accessibilityHidden(true)
+                }
+                Text(length)
+                    .font(.vz(.caption))
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(current ? (player.isPlaying ? "در حال پخش" : "متوقف")
+                            : [length, downloads.isDownloaded(track) ? "دانلودشده" : ""].filter { !$0.isEmpty }.joined(separator: "، "))
+    }
+}
+
+/// iOS 17 has no zoom transition (whose swipe down closes the player): the same gesture, by hand.
+private struct SwipeDownToClose: ViewModifier {
+    let close: () -> Void
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content
+        } else {
+            content.gesture(DragGesture(minimumDistance: 30).onEnded { value in
+                if value.translation.height > 120 || value.predictedEndTranslation.height > 400,
+                   abs(value.translation.width) < value.translation.height { close() }
+            })
+        }
     }
 }
 
@@ -833,6 +905,7 @@ private struct Scrubber: View {
     let total: Double
     let onDrag: (Double) -> Void
     let onEnd: (Double) -> Void
+    var onCancel: () -> Void = {}
     @State private var dragging = false
     @State private var startValue: Double = 0
 
@@ -859,15 +932,17 @@ private struct Scrubber: View {
                         onDrag(min(max(startValue + delta, 0), total))
                     }
                     .onEnded { drag in
-                        // Drag only, as in Music and Podcasts: brushing the bar never loses your place.
-                        let delta = Double(drag.translation.width / max(geo.size.width, 1)) * total
+                        // Drag only, as in Music and Podcasts: a tap or a brush never seeks.
                         dragging = false
+                        guard abs(drag.translation.width) >= 3 else { onCancel(); return }
+                        let delta = Double(drag.translation.width / max(geo.size.width, 1)) * total
                         onEnd(min(max(startValue + delta, 0), total))
                     }
             )
             .animation(.spring(duration: 0.25), value: dragging)
         }
-        .frame(height: 28)
+        // A 44 pt target around the slim bar.
+        .frame(height: 44)
         .sensoryFeedback(.impact(weight: .light), trigger: dragging)
         .environment(\.layoutDirection, .leftToRight)
     }

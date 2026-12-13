@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SearchView: View {
     @StateObject private var model = SearchModel()
+    @EnvironmentObject private var player: Player
     @State private var query: String
     @AppStorage("search.recent") private var recentText = ""
     @State private var hubs: [Hub] = []
@@ -81,7 +82,6 @@ struct SearchView: View {
                             // A few stations, then a link: books and programmes should not be pushed off the screen.
                             ForEach(stations.prefix(3)) { channel in
                                 StationRow(channel: channel) { pageFor = channel.id }
-                                    .simultaneousGesture(TapGesture().onEnded { remember(trimmed) })
                             }
                             if stations.count > 3 {
                                 NavigationLink {
@@ -102,13 +102,14 @@ struct SearchView: View {
                         Section(hub.title) {
                             ForEach(Array(hub.boxes.prefix(preview).enumerated()), id: \.offset) { _, box in
                                 NavigationLink {
+                                    // Opening a result counts as using the search: remember it then.
                                     LinkDestination(urlType: box.URLType, url: box.URL, title: box.title)
+                                        .onAppear { remember(trimmed) }
                                 } label: {
                                     row(image: box.image, title: box.title, subtitle: box.subtitle, symbol: "headphones",
                                         urlType: box.URLType, link: box.URL)
                                 }
                                 .favoriteSwipe(box)
-                                .simultaneousGesture(TapGesture().onEnded { remember(trimmed) })
                             }
                             if hub.boxes.count > preview || hub.hasMore {
                                 NavigationLink {
@@ -138,12 +139,17 @@ struct SearchView: View {
         .modifier(SearchField(text: $query, regular: sizeClass == .regular))
         .autocorrectionDisabled()
         .onSubmit(of: .search) { submitted = true; model.search(query) }
+        // Playing a station from the results also counts as using the search.
+        .onChange(of: player.source?.ref) { _, ref in
+            let text = query.trimmingCharacters(in: .whitespaces)
+            if let ref, text.count >= 2, model.matchingChannels(text).contains(where: { $0.id == ref }) { remember(text) }
+        }
         .navigationTitle("جست‌وجو")
         .adaptiveLargeTitle()
         .task { await model.prepare() }
         .task {
             if hubs.isEmpty, let config = try? await API.get(InitConfig.self, API.initPath) {
-                hubs = config.Base.filter { $0.UrlType == "base" && !$0.tabs.isEmpty }
+                hubs = config.Base.filter { $0.isCollection }
             }
         }
         .navigationDestination(item: $pageFor) { id in

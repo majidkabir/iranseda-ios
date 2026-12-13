@@ -145,8 +145,10 @@ enum Demo {
     """
 
     private static var scheduleJSON: String {
-        let rows = [("1794700800000", "بخش شبانگاهی", "live"), ("1794708000000", "بخش سحرگاهی", ""), ("1794715200000", "بخش صبحگاهی", ""),
-                    ("1794729600000", "بخش نیمروزی", ""), ("1794744000000", "بخش عصرگاهی", ""), ("1794758400000", "بخش شامگاهی", "")]
+        // Built around the current hour, so the live programme is always on air with one after it.
+        let base = (Int(Date().timeIntervalSince1970) / 3600 - 1) * 3600
+        let names = ["بخش شبانگاهی", "بخش سحرگاهی", "بخش صبحگاهی", "بخش نیمروزی", "بخش عصرگاهی", "بخش شامگاهی"]
+        let rows = names.enumerated().map { (String((base + $0.offset * 7200) * 1000), $0.element, $0.offset == 0 ? "live" : "") }
         let records = rows.map { "{\"epgid\":\"\($0.0)\",\"programname\":\"\($0.1)\",\"programdesc1\":\"خبر، موسیقی و ترافیک\",\"start\":\($0.0),\"status\":\"\($0.2)\",\"image\":\"\",\"epgDesc\":\"/radio/playbyepgid/?e=\($0.0)\"}" }
         return "{\"EPGRecords\":[\(records.joined(separator: ","))]}"
     }

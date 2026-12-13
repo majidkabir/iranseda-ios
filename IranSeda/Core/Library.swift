@@ -50,8 +50,9 @@ final class Library: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = dir.appendingPathComponent("library.json")
         if Demo.isOn {
-            favorites = Demo.favorites
-            recents = Demo.recents
+            // The "empty" shot is a true first launch: nothing saved, nothing heard.
+            favorites = Demo.screen == "empty" ? [] : Demo.favorites
+            recents = Demo.screen == "empty" ? [] : Demo.recents
         } else if let data = try? Data(contentsOf: file), let stored = try? JSONDecoder().decode(Stored.self, from: data) {
             favorites = stored.favorites
             recents = stored.recents
@@ -238,8 +239,10 @@ final class Library: ObservableObject {
         updateWidget()
     }
 
-    /// Hands the widget the last played item and up to three stations (favourites first).
-    private func updateWidget() {
+    /// Hands the widget the last played item and up to three stations (favourites first), and
+    /// what is playing now. Also called by the player when playback starts or stops.
+    func updateWidget() {
+        guard !Demo.isOn else { return }
         func entry(_ item: SavedItem) -> WidgetSnapshot.Entry {
             WidgetSnapshot.Entry(id: item.id, title: item.title, subtitle: item.subtitle, isStation: item.kind == .channel)
         }
@@ -248,8 +251,14 @@ final class Library: ObservableObject {
             stations.append(item)
         }
         let recent = recents.first { $0.kind != .home }
-        WidgetSnapshot(recent: recent.map(entry), stations: stations.prefix(3).map(entry)).save()
+        let player = Player.shared
+        let playing = player.isPlaying ? player.source?.id : nil
+        WidgetSnapshot(recent: recent.map(entry), stations: stations.prefix(3).map(entry),
+                       playingID: playing, progress: recent.flatMap { Player.progress(for: $0) }).save()
         WidgetCenter.shared.reloadTimelines(ofKind: WidgetSnapshot.kind)
+        #if os(iOS)
+        if #available(iOS 18, *) { ControlCenter.shared.reloadControls(ofKind: "com.majidkabir.iranseda.playpause") }
+        #endif
     }
 }
 

@@ -57,11 +57,24 @@ struct SedaWidgetView: View {
     // Lock screen: what to go on with, one tap away.
     private var lockEntry: WidgetSnapshot.Entry? { snapshot.recent ?? snapshot.stations.first }
 
-    private var circular: some View {
-        ZStack {
-            AccessoryWidgetBackground()
-            Image(systemName: lockEntry?.isStation == true ? "dot.radiowaves.left.and.right" : "headphones")
-                .font(.vz(.title3, .semibold))
+    @ViewBuilder private var circular: some View {
+        let symbol = lockEntry?.isStation == true ? "dot.radiowaves.left.and.right" : "headphones"
+        Group {
+            if lockEntry?.isStation != true, let progress = snapshot.progress, progress > 0 {
+                // A book: how much is heard, around its symbol.
+                Gauge(value: min(max(progress, 0), 1)) {
+                    Image(systemName: symbol)
+                } currentValueLabel: {
+                    Image(systemName: symbol).font(.vz(.body, .semibold))
+                }
+                .gaugeStyle(.accessoryCircularCapacity)
+            } else {
+                ZStack {
+                    AccessoryWidgetBackground()
+                    Image(systemName: symbol)
+                        .font(.vz(.title3, .semibold))
+                }
+            }
         }
         .widgetURL(lockEntry?.url)
         .accessibilityLabel(lockEntry.map { ($0.isStation ? "پخش زنده " : "ادامهٔ ") + "«" + $0.title + "»" } ?? "\u{2068}Seda+\u{2069}، چیزی در حال پخش نیست")
@@ -106,15 +119,18 @@ struct SedaWidgetView: View {
     private var medium: some View {
         HStack(spacing: 12) {
             if let entry = snapshot.recent {
-                Link(destination: entry.url) { resume(entry) }
+                resume(entry)
+                    .widgetURL(entry.url)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             if !snapshot.stations.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(snapshot.stations.prefix(3)) { station in
-                        Link(destination: station.url) {
+                        // A station plays in place; on air, its disc turns into stop.
+                        let on = snapshot.playingID == station.id
+                        Button(intent: PlaySavedIntent(itemID: station.id)) {
                             HStack(spacing: 8) {
-                                Image(systemName: "dot.radiowaves.left.and.right")
+                                Image(systemName: on ? "stop.fill" : "dot.radiowaves.left.and.right")
                                     .font(.vz(.caption))
                                     .foregroundStyle(.white)
                                     .frame(width: 26, height: 26)
@@ -126,7 +142,8 @@ struct SedaWidgetView: View {
                             .padding(.horizontal, 8)
                             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
                         }
-                        .accessibilityLabel("پخش زنده \(station.title)")
+                        .buttonStyle(.plain)
+                        .accessibilityLabel((on ? "توقف " : "پخش زنده ") + station.title)
                     }
                     Spacer(minLength: 0)
                 }
@@ -145,18 +162,17 @@ struct SedaWidgetView: View {
                     .background(accent, in: RoundedRectangle(cornerRadius: 10))
                     .accessibilityHidden(true)
                 Spacer(minLength: 0)
-                if !entry.isStation {
-                    // Plays right from the widget, without opening the app.
-                    Button(intent: ResumeControlIntent()) {
-                        Image(systemName: "play.fill")
-                            .font(.vz(.subheadline, .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(accent, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("ادامهٔ پخش " + entry.title)
+                // Plays (or pauses) right from the widget, without opening the app.
+                let playing = snapshot.playingID == entry.id
+                Button(intent: PlaySavedIntent(itemID: entry.id)) {
+                    Image(systemName: playing ? (entry.isStation ? "stop.fill" : "pause.fill") : "play.fill")
+                        .font(.vz(.subheadline, .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(accent, in: Circle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(playing ? (entry.isStation ? "توقف " : "مکث ") + entry.title : (entry.isStation ? "پخش زنده " : "ادامهٔ پخش ") + entry.title)
             }
             Spacer(minLength: 0)
             Text(entry.isStation ? "پخش زنده" : "ادامهٔ شنیدن")
@@ -197,17 +213,24 @@ struct ResumeControl: ControlWidget {
     }
 }
 
-/// Play / pause from Control Center.
+/// Play / pause from Control Center: a toggle that shows whether sound is playing.
 @available(iOS 18, *)
 struct PlayPauseControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
-        StaticControlConfiguration(kind: "com.majidkabir.iranseda.playpause") {
-            ControlWidgetButton(action: TogglePlaybackIntent()) {
-                Label("پخش یا مکث", systemImage: "playpause.fill")
+        StaticControlConfiguration(kind: "com.majidkabir.iranseda.playpause", provider: PlayingValue()) { playing in
+            ControlWidgetToggle("پخش یا مکث", isOn: playing, action: TogglePlaybackIntent()) { on in
+                Label(on ? "در حال پخش" : "متوقف", systemImage: on ? "pause.fill" : "play.fill")
             }
         }
         .displayName("پخش یا مکث \u{2068}Seda+\u{2069}")
     }
+}
+
+/// Whether sound is playing, from the snapshot the app keeps current.
+@available(iOS 18, *)
+struct PlayingValue: ControlValueProvider {
+    var previewValue: Bool { false }
+    func currentValue() async throws -> Bool { WidgetSnapshot.load().playingID != nil }
 }
 
 struct SedaWidget: Widget {

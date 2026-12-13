@@ -3,24 +3,27 @@ import SwiftUI
 
 enum Typography {
     /// Navigation bar titles in Vazirmatn, scaled with the user's text size.
+    /// Runs at launch and again when Bold Text changes: each face steps up one weight with it.
     static func apply() {
-        if let large = UIFont(name: "Vazirmatn-Black", size: 34) {
+        func font(_ weight: Font.Weight, _ size: CGFloat) -> UIFont? { UIFont(name: Font.face(weight), size: size) }
+        if let large = font(.heavy, 34) {
             UINavigationBar.appearance().largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: large)]
         }
-        if let inline = UIFont(name: "Vazirmatn-Bold", size: 17) {
+        if let inline = font(.bold, 17) {
             UINavigationBar.appearance().titleTextAttributes = [.font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: inline)]
         }
         // System controls that draw their own text: segmented pickers, tab bar, search field.
-        if let normal = UIFont(name: "Vazirmatn-Medium", size: 14), let selected = UIFont(name: "Vazirmatn-SemiBold", size: 14) {
+        if let normal = font(.medium, 14), let selected = font(.semibold, 14) {
             let metrics = UIFontMetrics(forTextStyle: .subheadline)
             UISegmentedControl.appearance().setTitleTextAttributes([.font: metrics.scaledFont(for: normal)], for: .normal)
             UISegmentedControl.appearance().setTitleTextAttributes([.font: metrics.scaledFont(for: selected)], for: .selected)
         }
-        if let tab = UIFont(name: "Vazirmatn-SemiBold", size: 11) {
+        // 12 pt: the app's smallest size for Persian, so tab names are not cramped.
+        if let tab = font(.semibold, 12) {
             UITabBarItem.appearance().setTitleTextAttributes([.font: tab], for: .normal)
             UITabBarItem.appearance().setTitleTextAttributes([.font: tab], for: .selected)
         }
-        if let field = UIFont(name: "Vazirmatn-Regular", size: 17) {
+        if let field = font(.regular, 17) {
             UISearchTextField.appearance().font = UIFontMetrics(forTextStyle: .body).scaledFont(for: field)
         }
     }
@@ -85,6 +88,8 @@ struct SectionHeader<Destination: View>: View {
     var more: String = ""
     /// When set, "more" runs this (for example, switching tabs) instead of pushing `destination`.
     var action: (() -> Void)? = nil
+    /// Says where "more" goes when it is not an ordinary push (for example, another tab).
+    var hint: String = ""
     @ViewBuilder var destination: () -> Destination
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -101,6 +106,7 @@ struct SectionHeader<Destination: View>: View {
                     }
                 }
                 .accessibilityLabel(more + "، " + title)
+                .accessibilityHint(hint)
             }
         }
         .padding(.horizontal, Theme.gutter)
@@ -229,9 +235,10 @@ struct VoiceLine: View {
         guard let colon = line.range(of: ": ") else { return line }
         let rest = String(line[colon.upperBound...])
         if rest.isEmpty { return "" }
-        // Several voices on a narrow card: "با صدای رضا جهانی و دیگران" (shrinks a little rather than cut).
-        if let and = rest.range(of: " و ") {
-            return "با صدای " + String(rest[..<and.lowerBound]) + " و دیگران"
+        // Several voices on a narrow card: the first one only, so the name is never cut mid-word
+        // (the full list is on the book's page and in the VoiceOver label).
+        if let and = rest.range(of: " و ") ?? rest.range(of: "، ") {
+            return "با صدای " + String(rest[..<and.lowerBound])
         }
         return "با صدای " + rest
     }

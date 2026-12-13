@@ -13,7 +13,10 @@ final class Player: ObservableObject {
     /// What was opened to start this playback (a book, a station…), for "now playing" marks in lists.
     @Published private(set) var source: SavedItem?
     @Published private(set) var index = 0
-    @Published private(set) var isPlaying = false
+    @Published private(set) var isPlaying = false {
+        // The widget and Control Center show whether sound is playing.
+        didSet { if oldValue != isPlaying { Library.shared.updateWidget() } }
+    }
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var sleepAt: Date?
@@ -28,7 +31,11 @@ final class Player: ObservableObject {
     /// Set when a file or stream cannot be played; the UI shows it once.
     @Published var failure: String?
 
-    private let av = AVPlayer()
+    private var av = AVPlayer()
+    /// When playback was last paused, to step back a little on a late resume.
+    private var pausedAt: Date?
+    /// The sleep timer's length, so the menu can mark it.
+    @Published private(set) var sleepMinutes: Int?
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
     private var itemObservation: NSKeyValueObservation?
@@ -73,10 +80,12 @@ final class Player: ObservableObject {
         // Long-form spoken audio, as Podcasts and Books: AirPlay and route sharing follow the user.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
         #endif
-        timeObserver = av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 2), queue: .main) { [weak self] time in
-            Task { @MainActor in self?.tick(time.seconds) }
-        }
+        observePlayer()
         let center = NotificationCenter.default
+        // A media-services reset leaves the old player dead: build a new one and carry on paused.
+        observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.mediaServicesReset() }
+        })
         observers.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.trackEnded() }
         })
@@ -101,6 +110,13 @@ final class Player: ObservableObject {
             let message = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
             Task { @MainActor in self?.itemFailed(message) }
         })
+        setUpRemoteCommands()
+    }
+
+    private func observePlayer() {
+        timeObserver = av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 2), queue: .main) { [weak self] time in
+            Task { @MainActor in self?.tick(time.seconds) }
+        }
         statusObservation = av.observe(\.timeControlStatus) { [weak self] player, _ in
             let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
             Task { @MainActor in
@@ -112,7 +128,26 @@ final class Player: ObservableObject {
                 }
             }
         }
-        setUpRemoteCommands()
+    }
+
+    private func mediaServicesReset() {
+        if let timeObserver { av.removeTimeObserver(timeObserver) }
+        statusObservation = nil
+        av = AVPlayer()
+        observePlayer()
+        #if os(watchOS)
+        sessionReady = false
+        configureWatchSession()
+        #else
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+        #endif
+        // Remote command targets live on the shared command center and survive the reset.
+        let wasPlaying = isPlaying
+        isPlaying = false
+        isBuffering = false
+        guard album != nil else { updateNowPlaying(); return }
+        start(index: index)
+        if !wasPlaying { pause() }
     }
 
     private func itemFailed(_ message: String?) {
@@ -179,6 +214,16 @@ final class Player: ObservableObject {
             return
         }
         #endif
+        // Back after a while: step back a little so the sentence makes sense again (as Books does).
+        if !isLive, let pausedAt {
+            let away = Date().timeIntervalSince(pausedAt)
+            let back: Double = away > 3600 ? 15 : (away > 60 ? 5 : 0)
+            if back > 0, position > back {
+                position -= back
+                av.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+            }
+        }
+        pausedAt = nil
         av.play()
         if !isLive { av.rate = rate }
         isPlaying = true
@@ -189,6 +234,7 @@ final class Player: ObservableObject {
         guard isPlaying else { return }
         av.pause()
         isPlaying = false
+        pausedAt = Date()
         saveResume()
         updateNowPlaying()
     }
@@ -284,6 +330,13 @@ final class Player: ObservableObject {
             if let source, !isLive, !Demo.isOn { ResumeSync.set(1.0, forKey: Self.progressKey(source)) }
             isPlaying = false
             updateNowPlaying()
+            // The end of a book is a moment: a soft beat and a word for VoiceOver.
+            if !isLive {
+                Haptics.success()
+                #if os(iOS)
+                UIAccessibility.post(notification: .announcement, argument: (album?.displayTitle ?? "") + " تمام شد")
+                #endif
+            }
         }
     }
 
@@ -291,7 +344,7 @@ final class Player: ObservableObject {
         guard let typeValue, let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
         switch type {
         case .began:
-            if isPlaying { isPlaying = false; saveResume(); updateNowPlaying() }
+            if isPlaying { isPlaying = false; pausedAt = Date(); saveResume(); updateNowPlaying() }
         case .ended:
             if AVAudioSession.InterruptionOptions(rawValue: optionValue).contains(.shouldResume), album != nil {
                 if isLive { start(index: index) } else { resume() }
@@ -307,6 +360,7 @@ final class Player: ObservableObject {
         sleepTask?.cancel()
         sleepAtEndOfTrack = false
         av.volume = 1
+        sleepMinutes = minutes
         guard let minutes else { sleepAt = nil; return }
         sleepAt = Date().addingTimeInterval(Double(minutes) * 60)
         sleepTask = Task { [weak self] in
@@ -322,7 +376,16 @@ final class Player: ObservableObject {
             self.pause()
             self.av.volume = 1
             self.sleepAt = nil
+            self.sleepMinutes = nil
         }
+    }
+
+    /// "۱۵ دقیقهٔ دیگر": add time to a running timer.
+    func extendSleep(by minutes: Int) {
+        let left = sleepAt.map { max($0.timeIntervalSinceNow, 0) } ?? 0
+        let total = Int((left / 60).rounded()) + minutes
+        sleep(afterMinutes: total)
+        sleepMinutes = nil
     }
 
     /// Pause when this file ends.

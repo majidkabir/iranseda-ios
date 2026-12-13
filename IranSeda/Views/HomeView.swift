@@ -16,7 +16,9 @@ struct HomeView: View {
     var body: some View {
         // Only things you can go on with: books and episodes you started and did not finish.
         let resumable = library.recents.filter { item in
-            item.kind != .channel && (Player.progress(for: item) ?? 0) < 0.99
+            // Started and not finished: something to go on with, not just something opened once.
+            let done = Player.progress(for: item) ?? 0
+            return item.kind != .channel && done < 0.99 && (Player.resumeIndex(for: item) != nil || done > 0.01)
         }
         let national = (channels ?? []).filter { $0.typeTitle == (channels?.first?.typeTitle ?? "") }
         ScrollView {
@@ -46,7 +48,7 @@ struct HomeView: View {
                 if !national.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         // "All" goes to the Radio tab rather than a second station list inside Home.
-                        SectionHeader(title: "رادیو زنده", more: "همه", action: { nav.tab = .radio }) { EmptyView() }
+                        SectionHeader(title: "رادیو زنده", more: "همه", action: { nav.tab = .radio }, hint: "به زبانهٔ رادیو می‌رود") { EmptyView() }
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 16) {
                                 ForEach(national) { channel in
@@ -86,7 +88,7 @@ struct HomeView: View {
             async let config = try? API.get(InitConfig.self, API.initPath)
             async let radio = try? API.get(RadioList.self, API.radioPath)
             let (c, r) = await (config, radio)
-            if let c { hubs = c.Base.filter { $0.UrlType == "base" && !$0.tabs.isEmpty } }
+            if let c { hubs = c.Base.filter { $0.isCollection } }
             if let r { channels = r.channels }
             failed = c == nil && r == nil
         }
@@ -232,7 +234,7 @@ struct SavedCard: View {
         .accessibilityHint(item.kind == .home ? "صفحه را باز می‌کند" : (on && player.isPlaying ? "مکث می‌کند" : "پخش را از همان‌جا ادامه می‌دهد"))
         .accessibilityAddTraits(item.kind == .home ? .isButton : [.isButton, .startsMediaSession])
         .accessibilityAction {
-            if item.kind == .home { openPage() } else { Task { try? await play(on: on) } }
+            if item.kind == .home { openPage() } else { runPlayback { try await play(on: on) } }
         }
         .accessibilityAction(named: Self.pageLabel(item.kind), openPage)
         .accessibilityAction(named: "حذف از ادامهٔ شنیدن") { library.removeRecent(item) }
@@ -251,9 +253,12 @@ struct SavedCard: View {
     }
 
     private var caption: String {
-        if let index = Player.resumeIndex(for: item) { return "ادامه از بخش " + Format.fa(index + 1) }
-        if let done = Player.progress(for: item) { return Format.fa(Int(done * 100)) + "٪ شنیده‌شده" }
-        return item.subtitle
+        // One format on every card (the shelf title already says "continue"): part, then how much is heard.
+        let heard = Player.progress(for: item).flatMap { $0 > 0.01 ? Format.fa(Int($0 * 100)) + "٪ شنیده‌شده" : nil }
+        if let index = Player.resumeIndex(for: item), index > 0 {
+            return ["بخش " + Format.fa(index + 1), heard].compactMap { $0 }.joined(separator: " · ")
+        }
+        return heard ?? item.subtitle
     }
 }
 
@@ -286,9 +291,9 @@ private struct StationBubble: View {
                         // Same corner as the continue cards' play disc.
                         if !on {
                             Image(systemName: "play.fill")
-                                .font(.system(size: 9, weight: .bold))
+                                .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(.white)
-                                .frame(width: 22, height: 22)
+                                .frame(width: 26, height: 26)
                                 .background(Theme.accentFill, in: Circle())
                                 .overlay(Circle().strokeBorder(Color(.systemGroupedBackground), lineWidth: 2))
                                 .offset(x: 4, y: -4)
@@ -327,7 +332,7 @@ private struct StationBubble: View {
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction {
-            Task { if on { player.toggle() } else { try? await Playback.playLive(channel) } }
+            runPlayback { if on { player.toggle() } else { try await Playback.playLive(channel) } }
         }
         .accessibilityLabel(channel.title)
         .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : Format.dropLiveTag(channel.name))
@@ -725,7 +730,7 @@ private struct BoxCard: View {
         let size: CGFloat = banner ? 288 : min((circle ? 96 : 132) * scale, circle ? 160 : 220)
         VStack(alignment: circle ? .center : .leading, spacing: 6) {
             // The title is printed under the card, so the placeholder art does not repeat it.
-            Artwork(link: box.image, title: "", symbol: circle ? "person.fill" : (box.URLType == "9" ? "headphones" : "rectangle.stack.fill"))
+            Artwork(link: box.image, title: "", symbol: circle ? "person.fill" : (box.URLType == "9" ? "headphones" : "square.stack.3d.up.fill"))
                 .frame(width: size, height: banner ? 150 : size)
                 .clipShape(circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: Theme.corner)))
             if !box.title.isEmpty {

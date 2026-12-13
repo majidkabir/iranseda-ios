@@ -409,11 +409,11 @@ enum Format {
               let m = persianMonths.firstIndex(where: { month.contains($0) }) else { return nil }
         var calendar = Calendar(identifier: .persian)
         calendar.timeZone = TimeZone(identifier: "Asia/Tehran") ?? .current
-        guard let date = calendar.date(from: DateComponents(year: y, month: m + 1, day: d)) else { return nil }
+        // Noon, and read back in the same zone: a listener west of Tehran must not get the day before.
+        guard let date = calendar.date(from: DateComponents(year: y, month: m + 1, day: d, hour: 12)) else { return nil }
         let f = DateFormatter()
-        // Latin digits in, Persian digits out (an Arabic-region device would otherwise give ٢٢:٠٠).
-        f.locale = Locale(identifier: "en_US_POSIX")
         f.calendar = calendar
+        f.timeZone = calendar.timeZone
         f.locale = Locale(identifier: "fa_IR")
         f.dateFormat = "EEEE"
         return f.string(from: date)

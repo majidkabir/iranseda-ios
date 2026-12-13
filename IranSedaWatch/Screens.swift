@@ -66,7 +66,7 @@ struct PlaySavedButton: View {
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 ItemRow(image: item.image, title: item.title, subtitle: item.subtitle,
-                        symbol: item.kind == .channel ? "dot.radiowaves.left.and.right" : "headphones")
+                        symbol: item.artSymbol)
                 if let done = Player.progress(for: item), done > 0, done < 0.99 {
                     ProgressLine(value: done).frame(height: 3)
                 }
@@ -103,12 +103,12 @@ struct StationsScreen: View {
             let favorites = list.channels.filter { library.isFavorite(Self.saved($0)) }
             List {
                 if !favorites.isEmpty {
-                    Section("شبکه‌های من") {
+                    Section(header: WatchHeader(text: "شبکه‌های من")) {
                         ForEach(favorites) { channel in StationRow(channel: channel) { pageFor = channel.id } }
                     }
                 }
                 ForEach(grouped(list.channels), id: \.name) { group in
-                    Section(group.name) {
+                    Section(header: WatchHeader(text: group.name)) {
                         ForEach(group.channels) { channel in StationRow(channel: channel) { pageFor = channel.id } }
                     }
                 }
@@ -118,6 +118,7 @@ struct StationsScreen: View {
             }
         }
         .navigationTitle("رادیو")
+        .nowPlayingButton()
     }
 
     static func saved(_ channel: Channel) -> SavedItem {
@@ -369,48 +370,35 @@ struct HubsScreen: View {
     var body: some View {
         Loader(load: { try await API.get(InitConfig.self, API.initPath) }) { config in
             List {
-                ForEach(config.Base.filter { $0.UrlType == "base" && !$0.tabs.isEmpty }) { hub in
+                ForEach(config.Base.filter { $0.isCollection }) { hub in
                     NavigationLink { HubScreen(hub: hub) } label: { HubRow(hub: hub) }
                 }
             }
         }
-        .navigationTitle("مجموعه‌ها")
+        .navigationTitle("کتاب و پادکست")
+        .nowPlayingButton()
     }
 }
 
 private struct HubRow: View {
     let hub: Hub
 
-    private var symbol: String? {
-        switch hub.Id {
-        case "1021": return "book.fill"
-        case "1027": return "mic.fill"
-        case "1023": return "music.note"
-        case "1026": return "teddybear.fill"
-        case "1022": return "book.closed.fill"
-        case "1024": return "person.wave.2.fill"
-        case "1025": return "moon.stars.fill"
-        case "1029": return "clock.arrow.circlepath"
-        default: return nil
-        }
-    }
-
     var body: some View {
-        if let symbol {
+        // The same symbol and colour as the iPhone's tile for this collection.
+        if let symbol = hub.symbol {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
                     .accessibilityHidden(true)
-                .accessibilityHidden(true)
                     .font(.vz(.body, .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
-                    .background(Theme.gradient(for: hub.title), in: RoundedRectangle(cornerRadius: 8))
+                    .background(Theme.gradient(for: hub.title, symbol: symbol), in: RoundedRectangle(cornerRadius: 8))
                 Text(hub.title).font(.vz(.footnote, .medium)).lineLimit(2)
                 Spacer(minLength: 0)
             }
             .padding(.vertical, 2)
         } else {
-            ItemRow(image: hub.LogoImage, title: hub.title, symbol: "rectangle.stack.fill")
+            ItemRow(image: hub.LogoImage, title: hub.title, symbol: "square.stack.3d.up.fill")
         }
     }
 }
@@ -460,6 +448,9 @@ extension HubScreen {
         if title.contains("تازه") || title.contains("جدید") { return "sparkles" }
         if title.contains("پربازدید") || title.contains("محبوب") || title.contains("برتر") { return "chart.bar.fill" }
         if title.contains("دسته") { return "square.grid.2x2.fill" }
+        if title.contains("شنیدنی") { return "headphones" }
+        if title.contains("نمایش") { return "theatermasks.fill" }
+        if title.contains("پادکست") { return "mic.fill" }
         return "list.bullet"
     }
 }
@@ -632,7 +623,7 @@ struct DetailScreen: View {
                 }
 
                 if !detail.related.isEmpty {
-                    Section("مرتبط") {
+                    Section(header: WatchHeader(text: "مرتبط")) {
                         ForEach(Array(detail.related.enumerated()), id: \.offset) { _, item in
                             NavigationLink {
                                 WatchLink(urlType: item.urlType.isEmpty ? "9" : item.urlType, url: item.URL, title: item.title)
@@ -645,6 +636,7 @@ struct DetailScreen: View {
             }
             // No bar title: the name is right under the cover, whole.
             .navigationTitle("")
+            .nowPlayingButton()
             // The book's colour behind the page, as system apps tint their detail screens.
             .containerBackground(Theme.tint(for: detail.displayTitle, symbol: "headphones").gradient, for: .navigation)
         }
@@ -738,7 +730,7 @@ struct SeriesScreen: View {
             List {
                 Section {
                     VStack(spacing: 6) {
-                        Artwork(link: info.imageurl, title: name, symbol: "rectangle.stack.fill")
+                        Artwork(link: info.imageurl, title: name, symbol: "square.stack.3d.up.fill")
                             .frame(width: 84, height: 84)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                         Text(name).font(.vz(.headline)).multilineTextAlignment(.center)
@@ -766,6 +758,7 @@ struct SeriesScreen: View {
                 }
             }
             .navigationTitle("")
+            .nowPlayingButton()
         }
     }
 }
@@ -842,10 +835,16 @@ struct SearchScreen: View {
         let stations = model.matchingChannels(trimmed)
         let found = model.hubs.filter { !$0.boxes.isEmpty }
         List {
-            TextField("کتاب، راوی، شبکه…", text: $query)
-                .multilineTextAlignment(.trailing)
-                .environment(\.layoutDirection, .leftToRight)
-                .submitLabel(.search)
+            // A search field that looks like one: the magnifier on the reading side.
+            HStack(spacing: 6) {
+                TextField("کتاب، راوی، شبکه…", text: $query)
+                    .multilineTextAlignment(.trailing)
+                    .submitLabel(.search)
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .environment(\.layoutDirection, .leftToRight)
             if trimmed.count < 2 {
                 Text("نام کتاب، راوی، برنامه یا شبکه را بگویید یا بنویسید.")
                     .font(.vz(.footnote))
@@ -853,7 +852,7 @@ struct SearchScreen: View {
                     .listRowBackground(Color.clear)
             }
             if !stations.isEmpty {
-                Section("شبکه‌ها") {
+                Section(header: WatchHeader(text: "شبکه‌ها")) {
                     ForEach(stations) { channel in
                         NavigationLink { ChannelScreen(channel: channel) } label: {
                             ItemRow(image: channel.logo, title: channel.title, subtitle: channel.name,
@@ -863,7 +862,7 @@ struct SearchScreen: View {
                 }
             }
             ForEach(found) { hub in
-                Section(hub.title) {
+                Section(header: WatchHeader(text: hub.title)) {
                     ForEach(Array(hub.boxes.prefix(8).enumerated()), id: \.offset) { _, box in
                         NavigationLink {
                             WatchLink(urlType: box.URLType, url: box.URL, title: box.title)
@@ -893,6 +892,7 @@ struct SearchScreen: View {
             }
         }
         .navigationTitle("جست‌وجو")
+        .nowPlayingButton()
         .task { await model.prepare() }
         .task(id: query) {
             try? await Task.sleep(nanoseconds: 600_000_000)
@@ -920,7 +920,7 @@ struct SavedScreen: View {
                         ForEach(items) { item in
                             NavigationLink { SavedDestination(item: item) } label: {
                                 ItemRow(image: item.image, title: item.title, subtitle: item.subtitle,
-                                        symbol: item.kind == .channel ? "dot.radiowaves.left.and.right" : "headphones",
+                                        symbol: item.artSymbol,
                                         round: item.kind == .channel)
                             }
                         }
@@ -929,7 +929,7 @@ struct SavedScreen: View {
                         ForEach(items) { item in
                             if item.kind == .home {
                                 NavigationLink { SavedDestination(item: item) } label: {
-                                    ItemRow(image: item.image, title: item.title, subtitle: item.subtitle, symbol: "rectangle.stack.fill")
+                                    ItemRow(image: item.image, title: item.title, subtitle: item.subtitle, symbol: "square.stack.3d.up.fill")
                                 }
                             } else {
                                 PlaySavedButton(item: item)
@@ -940,6 +940,7 @@ struct SavedScreen: View {
             }
         }
         .navigationTitle(part == .favorites ? "علاقه‌مندی‌ها" : "تاریخچه")
+        .nowPlayingButton()
     }
 }
 
@@ -972,6 +973,7 @@ struct DownloadsScreen: View {
             }
         }
         .navigationTitle("دانلودها")
+        .nowPlayingButton()
     }
 
     /// Plays a saved file with the other files of the same album queued around it.
@@ -999,9 +1001,16 @@ struct WatchSettings: View {
         List {
             Section {
                 Toggle("بلندگوی ساعت", isOn: $speaker)
-                    .onChange(of: speaker) { _, _ in player.configureWatchSession() }
+                    .onChange(of: speaker) { _, _ in
+                        // Switch the route without losing your place: pause, reconfigure, carry on.
+                        let wasPlaying = player.isPlaying
+                        if wasPlaying { player.pause() }
+                        player.configureWatchSession()
+                        if wasPlaying { player.toggle() }
+                    }
             } footer: {
-                Text("اگر خاموش باشد، صدا به هدفون یا بلندگوی بلوتوث می‌رود.")
+                Text(speaker ? "پخش از بلندگوی ساعت ممکن است با خاموش شدن صفحه قطع شود؛ برای شنیدن طولانی، هدفون بهتر است."
+                             : "اگر خاموش باشد، صدا به هدفون یا بلندگوی بلوتوث می‌رود.")
             }
             Section {
                 Picker("سرعت پخش", selection: Binding(get: { player.rate }, set: { player.setRate($0) })) {
@@ -1024,6 +1033,7 @@ struct WatchSettings: View {
             }
         }
         .navigationTitle("تنظیمات")
+        .nowPlayingButton()
         .confirmationDialog("همهٔ دانلودهای این ساعت حذف شوند؟", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("حذف همه", role: .destructive) { downloads.deleteAll() }
             Button("انصراف", role: .cancel) {}
@@ -1048,5 +1058,38 @@ extension View {
     func watchTitle(_ title: String) -> some View {
         // A long one is cut at a word, never mid-word.
         navigationTitle(title.count <= 11 ? title : Self.shortTitle(title))
+            .nowPlayingButton()
+    }
+
+    /// A way back to the player from any screen, as in Music and Podcasts on the watch.
+    func nowPlayingButton() -> some View { modifier(NowPlayingButton()) }
+}
+
+
+/// A section title that sits back from the rows, as on iPhone.
+struct WatchHeader: View {
+    let text: String
+    var body: some View {
+        Text(text).font(.vz(.footnote)).foregroundStyle(.secondary)
+    }
+}
+
+/// A small "now playing" button in the corner of every screen while something is loaded.
+private struct NowPlayingButton: ViewModifier {
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var nav: WatchNav
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if player.album != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { nav.showPlayer = true } label: {
+                        Image(systemName: "waveform")
+                            .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                    }
+                    .accessibilityLabel("در حال پخش: " + Format.dropLiveTag(player.title))
+                }
+            }
+        }
     }
 }

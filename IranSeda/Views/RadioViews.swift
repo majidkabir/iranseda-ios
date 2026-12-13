@@ -73,8 +73,9 @@ struct StationRow: View {
     var body: some View {
         let on = player.isOn(channel: channel.id)
         let big = typeSize.isAccessibilitySize
-        // At the largest text sizes the name gets the full width: no logo, and (i) goes below.
-        let outer = AnyLayout(HStackLayout(spacing: 12))
+        // At the largest text sizes the name gets the full width: no logo, and the station page
+        // becomes a text link below the row.
+        let outer = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 16))
         outer {
             AsyncButton {
                 if on { player.toggle() } else { try await Playback.playLive(channel) }
@@ -96,7 +97,7 @@ struct StationRow: View {
                     }
                     Spacer(minLength: 0)
                     // The row's action on its trailing edge, as in every list.
-                    PlayGlyph(playing: player.isPlaying, active: on)
+                    PlayGlyph(playing: player.isPlaying, active: on, live: true)
                 }
                 .contentShape(Rectangle())
             }
@@ -107,19 +108,29 @@ struct StationRow: View {
             .accessibilityAddTraits(.startsMediaSession)
             .accessibilityAction(named: "صفحهٔ شبکه", openPage)
 
-            // The station page (schedule, programmes, archive), in sight: a quiet grey (i).
-            // At the largest text sizes it steps aside (still in the menu, swipe and VoiceOver actions).
-            if !big {
-            Button(action: openPage) {
-                Image(systemName: "info.circle")
-                    .font(.title3)
-                    .foregroundStyle(Theme.secondaryText)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .tint(Theme.secondaryText)
-            .accessibilityLabel("صفحهٔ " + channel.title)
+            // The station page (schedule, programmes, archive), in sight: a quiet grey (i), set apart
+            // from the play disc; at the largest text sizes, a text link under the row.
+            if big {
+                Button(action: openPage) {
+                    Text("صفحهٔ شبکه ›")
+                        .font(.vz(.subheadline, .semibold))
+                        .foregroundStyle(Theme.accentText)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("صفحهٔ " + channel.title)
+            } else {
+                Button(action: openPage) {
+                    Image(systemName: "info.circle")
+                        .font(.title3)
+                        .foregroundStyle(Theme.secondaryText)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .tint(Theme.secondaryText)
+                .accessibilityLabel("صفحهٔ " + channel.title)
             }
         }
         .frame(minHeight: 52)
@@ -221,12 +232,16 @@ struct LiveTab: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var nav: AppNav
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var next: ScheduleRecord?
+    /// From the schedule, kept current by the clock: on air now, and the next few.
+    @State private var now: ScheduleRecord?
+    @State private var upcoming: [ScheduleRecord] = []
 
     var body: some View {
         Loader(load: { try await API.get(LiveInfo.self, url) }) { info in
             let on = channel.map { player.isOn(channel: $0.id) } ?? false
             let side: CGFloat = sizeClass == .regular ? 300 : 210
+            // The schedule knows when a programme ends; the live info is read once.
+            let title = Format.dropLiveTag(now?.programname ?? info.name)
             ScrollView {
                 VStack(spacing: 18) {
                     Artwork(link: info.image, title: "", symbol: "dot.radiowaves.left.and.right")
@@ -236,19 +251,32 @@ struct LiveTab: View {
                         .padding(.top, 8)
 
                     VStack(spacing: 8) {
-                        LiveBadge(filled: true)
-                        Text(Format.dropLiveTag(info.name)).font(.display(.title2)).multilineTextAlignment(.center)
+                        LiveBadge()
+                        Text(title).font(.display(.title2)).multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
-                        if !info.desc2.isEmpty {
+                        if now == nil || now?.programname == info.name, !info.desc2.isEmpty {
                             Text(info.desc2).font(.vz(.callout)).foregroundStyle(Theme.secondaryText).multilineTextAlignment(.center)
+                        } else if let desc = now?.programdesc1, !desc.isEmpty {
+                            Text(desc).font(.vz(.callout)).foregroundStyle(Theme.secondaryText).multilineTextAlignment(.center)
                         }
-                        if let next {
-                            (Text("بعدی: ") + Text(Format.dropLiveTag(next.programname)).font(.vz(.subheadline, .semibold))
-                             + Text("، " + Format.time(epochMs: next.start)))
-                                .font(.vz(.subheadline))
-                                .foregroundStyle(.primary.opacity(0.8))
-                                .padding(.horizontal, 12).padding(.vertical, 6)
-                                .background(.quaternary.opacity(0.6), in: Capsule())
+                        if let now, let next = upcoming.first, let from = Double(now.start), let to = Double(next.start), to > from {
+                            // How far into the programme, filling left to right like every timeline.
+                            TimelineView(.periodic(from: .now, by: 30)) { context in
+                                let done = (context.date.timeIntervalSince1970 * 1000 - from) / (to - from)
+                                HStack(spacing: 10) {
+                                    Text(Format.time(epochMs: now.start))
+                                    ProgressLine(value: done).frame(height: 4)
+                                    Text(Format.time(epochMs: next.start))
+                                }
+                                .font(.vz(.footnote, .medium))
+                                .foregroundStyle(Theme.secondaryText)
+                                .environment(\.layoutDirection, .leftToRight)
+                                .accessibilityElement()
+                                .accessibilityLabel("پیشرفت برنامه")
+                                .accessibilityValue("از " + Format.time(epochMs: now.start) + " تا " + Format.time(epochMs: next.start) + "، " + Format.fa(Int(min(max(done, 0), 1) * 100)) + "٪")
+                            }
+                            .frame(maxWidth: 320)
+                            .padding(.top, 4)
                         }
                     }
 
@@ -277,27 +305,62 @@ struct LiveTab: View {
                                 .frame(minHeight: 44)
                         }
                         .buttonStyle(.borderless)
+                    }
+
+                    if !upcoming.isEmpty {
+                        // What comes next, right here: the rest is in the schedule tab.
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("بعد از این")
+                                .font(.vz(.footnote, .semibold))
+                                .foregroundStyle(Theme.secondaryText)
+                                .padding(.bottom, 6)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(Array(upcoming.prefix(3).enumerated()), id: \.offset) { i, record in
+                                if i > 0 { Divider() }
+                                HStack(spacing: 12) {
+                                    Text(Format.time(epochMs: record.start))
+                                        .font(.vz(.callout))
+                                        .foregroundStyle(Theme.secondaryText)
+                                        .frame(minWidth: 52, alignment: .leading)
+                                        .fixedSize()
+                                    Text(Format.dropLiveTag(record.programname))
+                                        .font(.vz(.body))
+                                    Spacer(minLength: 0)
+                                }
+                                .frame(minHeight: 44)
+                                .accessibilityElement(children: .combine)
+                            }
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: Theme.corner))
+                    }
                 }
                 .padding(Theme.gutter)
                 .readableFrame(640)
             }
             .task {
-                // Read "next" again each time a programme starts.
+                // Read the schedule again each time a programme starts.
                 while !Task.isCancelled {
-                    await loadNext()
-                    let wait = next.flatMap { Double($0.start) }.map { $0 / 1000 - Date().timeIntervalSince1970 } ?? 600
+                    await loadSchedule()
+                    let wait = upcoming.first.flatMap { Double($0.start) }.map { $0 / 1000 - Date().timeIntervalSince1970 } ?? 600
                     try? await Task.sleep(for: .seconds(min(max(wait + 5, 30), 1800)))
                 }
             }
         }
     }
 
-    private func loadNext() async {
-        guard let tab = channel?.tabs.first(where: { $0.type == "2" && !$0.feedAddress.isEmpty }),
-              let schedule = try? await API.get(Schedule.self, tab.feedAddress) else { return }
+    private func loadSchedule() async {
+        guard let tab = channel?.tabs.first(where: { $0.type == "2" && !$0.feedAddress.isEmpty }) else { return }
+        let fetched: Schedule? = await API.$wantsFresh.withValue(true) { try? await API.get(Schedule.self, tab.feedAddress) }
+        guard let schedule = fetched else { return }
         let ms = Date().timeIntervalSince1970 * 1000
-        next = schedule.EPGRecords.first { (Double($0.start) ?? 0) > ms }
+        let records = schedule.EPGRecords
+        let i = records.lastIndex { (Double($0.start) ?? .infinity) <= ms }
+        withAnimation(.easeInOut(duration: 0.25)) {
+            now = i.map { records[$0] }
+            upcoming = Array(records.filter { (Double($0.start) ?? 0) > ms })
+        }
     }
 }
 

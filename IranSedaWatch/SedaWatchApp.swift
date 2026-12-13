@@ -16,8 +16,10 @@ struct SedaWatchApp: App {
 
     var body: some Scene {
         WindowGroup {
-            WatchRoot()
-                .font(.vz(.body))
+            BoldTextReader {
+                WatchRoot()
+                    .font(.vz(.body))
+            }
                 .environmentObject(player)
                 .environmentObject(downloads)
                 .environmentObject(library)
@@ -110,14 +112,14 @@ struct WatchHome: View {
                     .listItemTint(Theme.accentFill)
             }
             if let last = library.recents.first, player.album == nil, last.kind != .home {
-                Section("ادامهٔ شنیدن") {
+                Section(header: WatchHeader(text: "ادامهٔ شنیدن")) {
                     PlaySavedButton(item: last)
                 }
             }
             // Favourite stations one tap away: playing "my station" is the main job on the wrist.
             let stations = library.favorites.filter { $0.kind == .channel }.prefix(3)
             if !stations.isEmpty {
-                Section("شبکه‌های من") {
+                Section(header: WatchHeader(text: "شبکه‌های من")) {
                     ForEach(Array(stations)) { item in PlaySavedButton(item: item) }
                 }
             }
@@ -126,7 +128,7 @@ struct WatchHome: View {
                     MenuLabel(title: "رادیو", symbol: "dot.radiowaves.left.and.right", color: .red)
                 }
                 NavigationLink { HubsScreen() } label: {
-                    MenuLabel(title: "مجموعه‌ها", symbol: "books.vertical.fill", color: .purple)
+                    MenuLabel(title: "کتاب و پادکست", symbol: "books.vertical.fill", color: .purple)
                 }
                 NavigationLink { SearchScreen() } label: {
                     MenuLabel(title: "جست‌وجو", symbol: "magnifyingglass", color: .blue)
@@ -193,5 +195,17 @@ struct NowPlayingRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel((player.isPlaying ? "در حال پخش: " : "متوقف: ") + player.title)
+    }
+}
+
+/// Bold Text on the watch: Vazirmatn steps up one weight, and the screens draw again.
+private struct BoldTextReader<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @Environment(\.legibilityWeight) private var weight
+
+    var body: some View {
+        let bold = weight == .bold
+        Font.boldText = bold
+        return content().id(bold)
     }
 }

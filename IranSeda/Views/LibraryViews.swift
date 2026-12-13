@@ -62,9 +62,16 @@ struct LibraryView: View {
                 }
             }
             if part == .recents && !library.recents.isEmpty {
+                // A quiet menu, as in system apps: the destructive action is one step away and confirmed.
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("پاک کردن", role: .destructive) { confirmClear = true }
-                        .tint(Theme.live)
+                    Menu {
+                        Button(role: .destructive) { confirmClear = true } label: {
+                            Label("پاک کردن تاریخچه", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                    .accessibilityLabel("گزینه‌های تاریخچه")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -282,10 +289,12 @@ private struct SavedRow: View {
     let item: SavedItem
     @EnvironmentObject private var player: Player
     @State private var openPage = false
+    /// For a station: what is on air now, as in Radio and Search (the section already says "stations").
+    @State private var onAir = ""
 
     private var kindLabel: String {
         switch item.kind {
-        case .channel: return "شبکهٔ رادیویی"
+        case .channel: return onAir
         case .home: return "سریال"
         case .detail, .play: return item.subtitle
         }
@@ -295,14 +304,14 @@ private struct SavedRow: View {
         if item.kind == .channel {
             // A station plays on tap here too, as in Radio, Search and Home; (i) opens its page.
             let on = player.isOn(item)
-            HStack(spacing: 4) {
+            HStack(spacing: 16) {
                 AsyncButton {
                     if on { player.toggle() } else { try await Playback.play(saved: item) }
                 } label: {
                     HStack(spacing: 12) {
                         rowContent
                         Spacer(minLength: 0)
-                        PlayGlyph(playing: player.isPlaying, active: on)
+                        PlayGlyph(playing: player.isPlaying, active: on, live: true)
                     }
                     .contentShape(Rectangle())
                 }
@@ -324,6 +333,7 @@ private struct SavedRow: View {
                 Button { openPage = true } label: { Label("صفحهٔ شبکه", systemImage: "info.circle") }
             }
             .navigationDestination(isPresented: $openPage) { SavedItemDestination(item: item) }
+            .task { onAir = await OnAir.name(for: item) }
         } else {
             NavigationLink { SavedItemDestination(item: item) } label: { rowContent }
         }
@@ -347,9 +357,19 @@ private struct SavedRow: View {
     static func symbol(_ kind: SavedItem.Kind) -> String {
         switch kind {
         case .channel: return "dot.radiowaves.left.and.right"
-        case .home: return "rectangle.stack.fill"
+        case .home: return "square.stack.3d.up.fill"
         case .detail, .play: return "headphones"
         }
+    }
+}
+
+/// What a saved station has on air now (from the cached station list), for Library rows.
+enum OnAir {
+    static func name(for item: SavedItem) async -> String {
+        guard item.kind == .channel,
+              let list = try? await API.get(RadioList.self, API.radioPath),
+              let channel = list.channels.first(where: { $0.id == item.ref }) else { return "" }
+        return Format.dropLiveTag(channel.name)
     }
 }
 
@@ -360,11 +380,12 @@ private struct HistoryRow: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var nav: AppNav
+    @State private var onAir = ""
 
     var body: some View {
         let done = Player.progress(for: item)
         let when = library.lastPlayed(item).map(Format.ago) ?? ""
-        let meta = [item.kind == .channel ? "شبکهٔ رادیویی" : item.subtitle, when].filter { !$0.isEmpty }.joined(separator: "، ")
+        let meta = [item.kind == .channel ? onAir : item.subtitle, when].filter { !$0.isEmpty }.joined(separator: "، ")
         Group {
             if item.kind == .home {
                 NavigationLink { SavedItemDestination(item: item) } label: { content(done: done, meta: meta) }
@@ -380,6 +401,7 @@ private struct HistoryRow: View {
         .accessibilityValue(a11yValue(done: done, meta: meta))
         .accessibilityHint(item.kind == .home ? "" : (player.isOn(item) && player.isPlaying ? "مکث می‌کند" : "پخش را از همان‌جا ادامه می‌دهد"))
         .accessibilityAddTraits(item.kind == .home ? [] : .startsMediaSession)
+        .task { if item.kind == .channel { onAir = await OnAir.name(for: item) } }
     }
 
     private func a11yValue(done: Double?, meta: String) -> String {
@@ -412,7 +434,7 @@ private struct HistoryRow: View {
             }
             Spacer(minLength: 0)
             if item.kind != .home {
-                PlayGlyph(playing: player.isPlaying, active: player.isOn(item))
+                PlayGlyph(playing: player.isPlaying, active: player.isOn(item), live: item.kind == .channel)
             }
         }
         .frame(minHeight: 52)
@@ -440,7 +462,7 @@ struct SettingsView: View {
             } header: {
                 Text("پخش")
             } footer: {
-                Text("همان سرعتی است که در پخش‌کننده تنظیم می‌شود.")
+                Text("سرعت پیش‌فرض همهٔ پخش‌ها؛ در پخش‌کننده هم می‌توانید آن را عوض کنید.")
             }
 
             Section {
@@ -470,14 +492,15 @@ struct SettingsView: View {
 
             Section {
                 // Red deep enough for 4.5:1 text (system red is about 3.6:1 on white).
-                Group {
-                    Button("حذف همهٔ دانلودها", role: .destructive) { confirmDownloads = true }
-                        .disabled(downloads.items.isEmpty)
-                    Button("پاک کردن تاریخچهٔ شنیدن", role: .destructive) { confirmHistory = true }
-                        .disabled(library.recents.isEmpty)
-                    Button("پاک کردن محل توقف پخش", role: .destructive) { confirmPositions = true }
-                }
-                .foregroundStyle(Theme.live)
+                // Grey when there is nothing to clear, so a dead button does not look live.
+                Button("حذف همهٔ دانلودها", role: .destructive) { confirmDownloads = true }
+                    .disabled(downloads.items.isEmpty)
+                    .foregroundStyle(downloads.items.isEmpty ? Theme.secondaryText : Theme.live)
+                Button("پاک کردن تاریخچهٔ شنیدن", role: .destructive) { confirmHistory = true }
+                    .disabled(library.recents.isEmpty)
+                    .foregroundStyle(library.recents.isEmpty ? Theme.secondaryText : Theme.live)
+                Button("پاک کردن محل توقف پخش", role: .destructive) { confirmPositions = true }
+                    .foregroundStyle(Theme.live)
             } header: {
                 Text("پاک کردن داده‌ها")
             } footer: {
