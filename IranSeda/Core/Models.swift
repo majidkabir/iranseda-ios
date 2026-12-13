@@ -376,6 +376,16 @@ enum Format {
         return m == 0 ? fa(h) + " ساعت" : fa(h) + " ساعت و " + fa(m) + " دقیقه"
     }
 
+    /// "قسمت ۱: فانوس دریایی" → ("قسمت ۱", "فانوس دریایی"), so titles are not broken at the colon.
+    /// A title with no short lead before a colon is left whole.
+    static func splitTitle(_ title: String) -> (number: String?, name: String) {
+        guard let colon = title.range(of: ": ") ?? title.range(of: ":") else { return (nil, title) }
+        let lead = title[..<colon.lowerBound].trimmingCharacters(in: .whitespaces)
+        let rest = title[colon.upperBound...].trimmingCharacters(in: .whitespaces)
+        guard !lead.isEmpty, !rest.isEmpty, lead.count <= 14 else { return (nil, title) }
+        return (lead, rest)
+    }
+
     /// "۴۲٪", drawn the same way everywhere (isolated, so the sign never changes sides).
     static func percent(_ fraction: Double) -> String {
         "\u{2066}" + fa(Int((fraction * 100).rounded())) + "٪\u{2069}"

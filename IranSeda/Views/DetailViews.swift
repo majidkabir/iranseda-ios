@@ -114,7 +114,7 @@ struct DetailView: View {
                 }
                 .buttonStyle(ProminentButtonStyle())
                 .accessibilityAddTraits(.startsMediaSession)
-                .disabled(detail.items.isEmpty)
+                .inactive(detail.items.isEmpty)
                 .contextMenu {
                     Button { player.play(detail, at: start, source: saved) } label: {
                         Label("پخش از ابتدا", systemImage: "backward.end")
@@ -152,8 +152,9 @@ struct DetailView: View {
                 Text("در حال پخش: «" + (track.name.isEmpty ? detail.displayTitle : track.name) + "»")
                     .font(.vz(.footnote))
                     .foregroundStyle(Theme.secondaryText)
-                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
             } else if let resumeAt, !finished, detail.items.indices.contains(resumeAt) {
                 let track = detail.items[resumeAt]
                 let resumeRow = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
@@ -257,7 +258,7 @@ private struct TrackRow: View {
     }
 
     private func a11yValue(total: Double, heard: Double?) -> String {
-        if isCurrent { return player.isPlaying ? "در حال پخش" : "متوقف" }
+        if isCurrent { return player.isPlaying ? "در حال پخش" : "مکث‌شده" }
         if let heard, total > 0 { return Format.spoken(max(total - heard, 0)) + " مانده" }
         return total > 0 ? Format.spoken(total) : ""
     }
@@ -275,7 +276,9 @@ private struct TrackRow: View {
                 Haptics.tap()
                 downloads.download(track, from: detail, source: source)
             } label: {
-                Image(systemName: "arrow.down.circle").font(.vz(.title3)).frame(width: 44, height: 44)
+                // Quiet grey, like the (i) buttons: the green disc beside it is the row's one action.
+                Image(systemName: "arrow.down.circle").font(.vz(.title3)).foregroundStyle(Theme.secondaryText)
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("دانلود " + (track.name.isEmpty ? detail.displayTitle : track.name))
@@ -387,6 +390,7 @@ private struct LatestEpisodes: View {
     let tab: LinkTab
     let seriesName: String
     let openPage: (EpisodePage) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var nav: AppNav
     @EnvironmentObject private var player: Player
     private struct Row {
@@ -437,7 +441,8 @@ private struct LatestEpisodes: View {
                      + (started != nil && !on ? "، " + Format.percent(Player.progress(for: targetItem) ?? 0) + " شنیده‌شده" : ""))
                     .font(.vz(.footnote))
                     .foregroundStyle(Theme.secondaryText)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -468,7 +473,12 @@ private struct LatestEpisodes: View {
                                     .frame(width: 48, height: 48)
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(row.title).font(.vz(.body, playing ? .semibold : .medium)).lineLimit(2)
+                                    // "قسمت ۱: فانوس دریایی" → a small "قسمت ۱" over the name, never broken at the colon.
+                                    let parts = Format.splitTitle(row.title)
+                                    if let number = parts.number {
+                                        Text(number).font(.vz(.caption, .medium)).foregroundStyle(Theme.secondaryText)
+                                    }
+                                    Text(parts.name).font(.vz(.body, playing ? .semibold : .medium)).lineLimit(2)
                                         .foregroundStyle(playing ? Color.accentColor : Color.primary)
                                     if let done, done >= 0.99 {
                                         Label("شنیده‌شده", systemImage: "checkmark.circle.fill")
@@ -487,7 +497,7 @@ private struct LatestEpisodes: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(row.title)
-                        .accessibilityValue(playing ? (player.isPlaying ? "در حال پخش" : "متوقف")
+                        .accessibilityValue(playing ? (player.isPlaying ? "در حال پخش" : "مکث‌شده")
                                             : (done.map { $0 >= 0.99 ? "شنیده‌شده" : Format.percent($0) + " شنیده‌شده" } ?? ""))
                         .accessibilityAddTraits(.startsMediaSession)
                         .accessibilityAction(named: "صفحهٔ قسمت") { openPage(page) }
@@ -592,8 +602,8 @@ private struct EpisodeRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(link.isEmpty)
-        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف")
+        .inactive(link.isEmpty)
+        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "مکث‌شده")
                             : (done.map { $0 >= 0.99 ? "شنیده‌شده" : ($0 > 0 ? Format.percent($0) + " شنیده‌شده" : "") } ?? "شنیده‌نشده"))
         .accessibilityAddTraits(.startsMediaSession)
         .contextMenu {

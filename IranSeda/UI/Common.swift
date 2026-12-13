@@ -291,6 +291,16 @@ struct AsyncButton<Label: View>: View {
     }
 }
 
+extension View {
+    /// Not available right now, said in Persian. `.disabled` would make VoiceOver say "dimmed" in
+    /// English inside a Persian sentence.
+    func inactive(_ off: Bool) -> some View {
+        self.allowsHitTesting(!off)
+            .opacity(off ? 0.4 : 1)
+            .accessibilityValue(off ? "در دسترس نیست" : "")
+    }
+}
+
 /// The same start-up feedback as AsyncButton, for paths with no button of their own (a
 /// VoiceOver default action): "connecting…" when slow, and the failure shown and spoken.
 @MainActor

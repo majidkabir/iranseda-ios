@@ -308,7 +308,7 @@ struct LiveTab: View {
                     }
                     .buttonStyle(ProminentButtonStyle())
                     .accessibilityAddTraits(.startsMediaSession)
-                    .disabled(info.PlayURL.isEmpty)
+                    .inactive(info.PlayURL.isEmpty)
 
                     if !info.programHome.isEmpty {
                         NavigationLink { HomeInfoView(url: info.programHome, title: info.name) } label: {
@@ -323,7 +323,7 @@ struct LiveTab: View {
                     if !upcoming.isEmpty {
                         // What comes next, right here: the rest is in the schedule tab.
                         VStack(alignment: .leading, spacing: 0) {
-                            Text("بعد از این")
+                            Text("برنامه‌های بعدی")
                                 .font(.vz(.footnote, .semibold))
                                 .foregroundStyle(Theme.secondaryText)
                                 .padding(.bottom, 6)
@@ -426,8 +426,8 @@ private struct ScheduleTab: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(record.epgDesc.isEmpty && !(live && channel != nil))
-                        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : "")
+                        .inactive(record.epgDesc.isEmpty && !(live && channel != nil))
+                        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "مکث‌شده") : "")
                         .id(index)
                     }
                 }
@@ -466,7 +466,7 @@ private struct ProgramsTab: View {
                                 Text(program.title)
                             }
                         }
-                        .disabled(program.programHome.isEmpty)
+                        .inactive(program.programHome.isEmpty)
                     }
                 }
                 .listStyle(.insetGrouped)
@@ -554,8 +554,8 @@ private struct ArchivePartView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(program.PlayUrl.isEmpty)
-                        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : "")
+                        .inactive(program.PlayUrl.isEmpty)
+                        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "مکث‌شده") : "")
                         .accessibilityAddTraits(.startsMediaSession)
                     }
                 }

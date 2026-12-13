@@ -189,14 +189,16 @@ struct NowPlayingRow: View {
                 .frame(width: 36, height: 36)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             // The same order as the iPhone's mini player: what is playing, then where it is from.
+            // "فصل اول: من مرده‌ام" → "من مرده‌ام" over "فصل اول، نام من سرخ": never broken at the colon.
+            let parts = Format.splitTitle(Format.dropLiveTag(player.title))
             VStack(alignment: .leading, spacing: 1) {
-                Text(Format.dropLiveTag(player.title)).font(.vz(.footnote, .semibold)).lineLimit(2)
-                Text(player.subtitle).font(.vz(.caption2)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                Text(parts.name).font(.vz(.footnote, .semibold)).lineLimit(2)
+                Text([parts.number, player.subtitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "، "))
+                    .font(.vz(.caption2)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
             }
             Spacer(minLength: 0)
             // Always the "now playing" sign: moving while sound plays, still and dim when paused.
             Image(systemName: "waveform")
-                .opacity(player.isPlaying ? 1 : 0.5)
                 .waving(player.isPlaying)
                 .foregroundStyle(.white)
         }

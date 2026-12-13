@@ -307,8 +307,10 @@ final class Player: ObservableObject {
         sleep(afterMinutes: nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         // Let music or a podcast that was playing before carry on.
-        #if os(iOS)
+        // On the watch too: the Bluetooth route is let go.
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #if os(watchOS)
+        sessionReady = false
         #endif
     }
 
@@ -653,7 +655,7 @@ final class Player: ObservableObject {
         guard !ring.isEmpty else { return }
         let here = ring.firstIndex { $0.id == source?.ref } ?? -1
         let next = ring[((here + step) % ring.count + ring.count) % ring.count]
-        try? await Playback.playLive(next)
+        do { try await Playback.playLive(next) } catch { failure = Format.message(for: error) }
     }
 
     private func loadArtwork(_ link: String) {

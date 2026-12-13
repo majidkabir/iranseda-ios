@@ -254,7 +254,7 @@ struct SavedCard: View {
         // VoiceOver: one element; the default action plays, the page and removal are named actions.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title)
-        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : caption)
+        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "مکث‌شده") : caption)
         .accessibilityHint(item.kind == .home ? "صفحه را باز می‌کند" : (on && player.isPlaying ? "مکث می‌کند" : "پخش را از همان‌جا ادامه می‌دهد"))
         .accessibilityAddTraits(item.kind == .home ? .isButton : [.isButton, .startsMediaSession])
         .accessibilityAction {
@@ -736,7 +736,7 @@ private struct BoxLink<Label: View>: View {
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
-        .disabled(box.URL.isEmpty)
+        .inactive(box.URL.isEmpty)
         // Favourite from any list, on every iOS version (swipe works in lists only).
         .contextMenu {
             if let saved = box.saved {

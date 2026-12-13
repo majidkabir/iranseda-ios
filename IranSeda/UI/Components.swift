@@ -112,7 +112,7 @@ struct NoResults: View {
 extension View {
     /// Swipe to delete with a Persian label.
     func deleteSwipe(_ action: @escaping () -> Void) -> some View {
-        swipeActions(edge: .trailing, allowsFullSwipe: true) {
+        swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive, action: action) { Label("حذف", systemImage: "trash") }
         }
     }
@@ -297,7 +297,7 @@ private struct FavoriteSwipe: ViewModifier {
                     Haptics.tap()
                     library.toggleFavorite(item)
                 } label: {
-                    Label(on ? "برداشتن" : "افزودن", systemImage: on ? "heart.slash" : "heart")
+                    Label(on ? "برداشتن" : "علاقه‌مندی", systemImage: on ? "heart.slash" : "heart")
                 }
                 .accessibilityLabel(on ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها")
                 .tint(on ? .gray : .red)

@@ -67,22 +67,26 @@ struct LibraryView: View {
                 // One quiet "…" in the same place on every segment, grouped with the gear on one glass.
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        // Only what can be done now: no greyed items.
                         switch part {
                         case .favorites:
-                            Button { withAnimation { editMode = .active } } label: {
-                                Label("ویرایش ترتیب", systemImage: "arrow.up.arrow.down")
+                            if library.favorites.count > 1 {
+                                Button { withAnimation { editMode = .active } } label: {
+                                    Label("ویرایش ترتیب", systemImage: "arrow.up.arrow.down")
+                                }
                             }
-                            .disabled(library.favorites.count < 2)
                         case .downloads:
-                            Button(role: .destructive) { confirmDeleteAll = true } label: {
-                                Label("حذف همهٔ دانلودها", systemImage: "trash")
+                            if !downloads.items.isEmpty {
+                                Button(role: .destructive) { confirmDeleteAll = true } label: {
+                                    Label("حذف همهٔ دانلودها", systemImage: "trash")
+                                }
                             }
-                            .disabled(downloads.items.isEmpty)
                         case .recents:
-                            Button(role: .destructive) { confirmClear = true } label: {
-                                Label("پاک کردن تاریخچهٔ شنیدن", systemImage: "trash")
+                            if !library.recents.isEmpty {
+                                Button(role: .destructive) { confirmClear = true } label: {
+                                    Label("پاک کردن تاریخچهٔ شنیدن", systemImage: "trash")
+                                }
                             }
-                            .disabled(library.recents.isEmpty)
                         }
                     } label: {
                         Image(systemName: "ellipsis")
@@ -211,7 +215,7 @@ struct LibraryView: View {
             let order = downloads.items.map(\.album).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
             List {
                 if !active.isEmpty {
-                    Section(header: ListHeader(text: "در حال دانلود، " + Format.fa(active.count))) {
+                    Section(header: ListHeader(text: "در حال دانلود (" + Format.fa(active.count) + ")")) {
                         ForEach(active) { item in
                             let fraction = downloads.progress[item.id] ?? 0
                             HStack(spacing: 12) {
@@ -309,7 +313,7 @@ private struct DownloadRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title)
-        .accessibilityValue(current ? (player.isPlaying ? "در حال پخش" : "متوقف") : meta)
+        .accessibilityValue(current ? (player.isPlaying ? "در حال پخش" : "مکث‌شده") : meta)
         .accessibilityAddTraits(.startsMediaSession)
     }
 }
@@ -435,7 +439,8 @@ private struct HistoryRow: View {
     }
 
     private func a11yValue(done: Double?, meta: String) -> String {
-        if player.isOn(item) { return player.isPlaying ? "در حال پخش" : "متوقف" }
+        // A station stops; a book or episode pauses.
+        if player.isOn(item) { return player.isPlaying ? "در حال پخش" : (item.kind == .channel ? "متوقف" : "مکث‌شده") }
         let heard: String
         if let done, done >= 0.99 { heard = "شنیده‌شده" }
         else if let done, done > 0 { heard = Format.percent(done) + " شنیده‌شده" }
@@ -525,10 +530,10 @@ struct SettingsView: View {
                 // Red deep enough for 4.5:1 text (system red is about 3.6:1 on white).
                 // Grey when there is nothing to clear, so a dead button does not look live.
                 Button("حذف همهٔ دانلودها", role: .destructive) { confirmDownloads = true }
-                    .disabled(downloads.items.isEmpty)
+                    .inactive(downloads.items.isEmpty)
                     .foregroundStyle(downloads.items.isEmpty ? Theme.secondaryText : Theme.live)
                 Button("پاک کردن تاریخچهٔ شنیدن", role: .destructive) { confirmHistory = true }
-                    .disabled(library.recents.isEmpty)
+                    .inactive(library.recents.isEmpty)
                     .foregroundStyle(library.recents.isEmpty ? Theme.secondaryText : Theme.live)
                 Button("پاک کردن محل توقف پخش", role: .destructive) { confirmPositions = true }
                     .foregroundStyle(Theme.live)

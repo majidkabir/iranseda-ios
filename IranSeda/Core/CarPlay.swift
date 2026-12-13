@@ -11,6 +11,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var favoritesTemplate: CPListTemplate?
     private var recentsTemplate: CPListTemplate?
     private var libraryWatch: Any?
+    private var playerWatch: Any?
+    private var stationsTemplate: CPListTemplate?
+    private var channels: [Channel] = []
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
                                   didConnect interfaceController: CPInterfaceController) {
@@ -40,22 +43,32 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         recentsTemplate = recents
         // Favourites and history stay current while the car is connected.
         libraryWatch = Library.shared.objectWillChange.sink { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.favoritesTemplate?.updateSections([self.savedSection(Library.shared.favorites)])
-                self.recentsTemplate?.updateSections([self.savedSection(Library.shared.recents)])
-            }
+            Task { @MainActor in self?.refresh() }
         }
+        // The playing mark follows the player (a station changed from the wheel, a book finished).
+        playerWatch = Player.shared.$source.combineLatest(Player.shared.$isPlaying).dropFirst().sink { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+        stationsTemplate = stations
 
         if let list = try? await API.get(RadioList.self, API.radioPath) {
-            let items = list.channels.prefix(CPListTemplate.maximumItemCount).map { channel in
-                item(title: channel.title, detail: Format.dropLiveTag(channel.name), image: channel.logo,
-                     symbol: "dot.radiowaves.left.and.right", isOn: Player.shared.isOn(channel: channel.id)) { try await Playback.playLive(channel) }
-            }
-            stations.updateSections([CPListSection(items: Array(items))])
+            channels = list.channels
+            refresh()
         } else {
             stations.emptyViewTitleVariants = ["فهرست شبکه‌ها بار نشد"]
         }
+    }
+
+    @MainActor
+    private func refresh() {
+        favoritesTemplate?.updateSections([savedSection(Library.shared.favorites)])
+        recentsTemplate?.updateSections([savedSection(Library.shared.recents)])
+        guard !channels.isEmpty else { return }
+        let items = channels.prefix(CPListTemplate.maximumItemCount).map { channel in
+            item(title: channel.title, detail: Format.dropLiveTag(channel.name), image: channel.logo,
+                 symbol: "dot.radiowaves.left.and.right", isOn: Player.shared.isOn(channel: channel.id)) { try await Playback.playLive(channel) }
+        }
+        stationsTemplate?.updateSections([CPListSection(items: Array(items))])
     }
 
     @MainActor

@@ -138,14 +138,14 @@ private struct PlayerControls: View {
             if !player.isLive, (player.album?.items.count ?? 0) > 1 {
                 HStack {
                     control("backward.end.fill", label: "بخش قبلی") { player.previous() }
-                        .disabled(!player.hasPrevious)
+                        .inactive(!player.hasPrevious)
                     Spacer()
                     Text("بخش " + Format.fa(player.index + 1) + " از " + Format.fa(player.album?.items.count ?? 0))
                         .font(.vz(.caption2))
                         .foregroundStyle(.secondary)
                     Spacer()
                     control("forward.end.fill", label: "بخش بعدی") { player.next() }
-                        .disabled(!player.hasNext)
+                        .inactive(!player.hasNext)
                 }
                 .environment(\.layoutDirection, .leftToRight)
             }
@@ -284,13 +284,13 @@ private struct PlayerOptions: View {
                 } else {
                     if !player.isLive {
                         Button("پایان همین بخش") {
-                            Haptics.tap()
+                            Haptics.success()
                             player.sleepAtTrackEnd()
                         }
                     }
                     ForEach([15, 30, 45, 60], id: \.self) { minutes in
                         Button(Format.fa(minutes) + " دقیقه") {
-                            Haptics.tap()
+                            Haptics.success()
                             player.sleep(afterMinutes: minutes)
                         }
                     }
