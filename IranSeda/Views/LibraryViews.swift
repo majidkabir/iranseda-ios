@@ -18,6 +18,7 @@ struct LibraryView: View {
     @State private var showSettings = Demo.screen == "settings"
     @State private var editMode: EditMode = .inactive
     @State private var confirmClear = false
+    @State private var confirmDeleteAll = false
     @State private var pendingDelete: DownloadedItem?
     /// A station page opened from a favourite's (i): pushed from the list, not from inside a row.
     @State private var openSaved: SavedItem?
@@ -35,10 +36,12 @@ struct LibraryView: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("نمای کتابخانه", selection: $part) {
-                // Downloads in progress show as a count on their own segment, not as a red badge.
+                // Downloads in progress: "دانلودها ↓" while files arrive (the list itself shows how many).
                 ForEach(Part.allCases, id: \.self) { part in
-                    Text(part == .downloads && !downloads.active.isEmpty
-                         ? part.rawValue + " (" + Format.fa(downloads.active.count) + ")" : part.rawValue).tag(part)
+                    Text(part == .downloads && !downloads.active.isEmpty ? part.rawValue + " ↓" : part.rawValue)
+                        .accessibilityLabel(part == .downloads && !downloads.active.isEmpty
+                                            ? part.rawValue + "، " + Format.fa(downloads.active.count) + " فایل در حال دانلود" : part.rawValue)
+                        .tag(part)
                 }
             }
             .modifier(SegmentedOrMenu())
@@ -55,25 +58,36 @@ struct LibraryView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("کتابخانه")
         .toolbar {
-            if part == .favorites && library.favorites.count > 1 {
+            if editMode.isEditing {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(editMode.isEditing ? "تمام" : "ویرایش") {
-                        withAnimation { editMode = editMode.isEditing ? .inactive : .active }
-                    }
-                    .fontWeight(editMode.isEditing ? .semibold : .regular)
+                    Button("تمام") { withAnimation { editMode = .inactive } }
+                        .fontWeight(.semibold)
                 }
-            }
-            if part == .recents && !library.recents.isEmpty {
-                // A quiet menu, as in system apps: the destructive action is one step away and confirmed.
+            } else {
+                // One quiet "…" in the same place on every segment, with what fits that segment.
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
-                        Button(role: .destructive) { confirmClear = true } label: {
-                            Label("پاک کردن تاریخچه", systemImage: "trash")
+                        switch part {
+                        case .favorites:
+                            Button { withAnimation { editMode = .active } } label: {
+                                Label("ویرایش ترتیب", systemImage: "arrow.up.arrow.down")
+                            }
+                            .disabled(library.favorites.count < 2)
+                        case .downloads:
+                            Button(role: .destructive) { confirmDeleteAll = true } label: {
+                                Label("حذف همهٔ دانلودها", systemImage: "trash")
+                            }
+                            .disabled(downloads.items.isEmpty)
+                        case .recents:
+                            Button(role: .destructive) { confirmClear = true } label: {
+                                Label("پاک کردن تاریخچهٔ شنیدن", systemImage: "trash")
+                            }
+                            .disabled(library.recents.isEmpty)
                         }
                     } label: {
                         Image(systemName: "ellipsis")
                     }
-                    .accessibilityLabel("گزینه‌های تاریخچه")
+                    .accessibilityLabel("گزینه‌های " + part.rawValue)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -100,6 +114,10 @@ struct LibraryView: View {
         .confirmationDialog("این فایل از دستگاه حذف شود؟", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                             titleVisibility: .visible, presenting: pendingDelete) { item in
             Button("حذف", role: .destructive) { downloads.delete(item) }
+            Button("انصراف", role: .cancel) {}
+        }
+        .confirmationDialog("همهٔ فایل‌های دانلودشده حذف شوند؟", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+            Button("حذف همه", role: .destructive) { downloads.deleteAll() }
             Button("انصراف", role: .cancel) {}
         }
         .confirmationDialog("تاریخچهٔ شنیدن پاک شود؟", isPresented: $confirmClear, titleVisibility: .visible) {
@@ -194,7 +212,7 @@ struct LibraryView: View {
                             let fraction = downloads.progress[item.id] ?? 0
                             HStack(spacing: 12) {
                                 HStack(spacing: 12) {
-                                    Artwork(link: item.image, title: "", symbol: "headphones")
+                                    Artwork(link: item.image, title: "", symbol: item.source?.artSymbol ?? "headphones")
                                         .frame(width: 48, height: 48)
                                         .clipShape(RoundedRectangle(cornerRadius: 10))
                                     VStack(alignment: .leading, spacing: 3) {
@@ -203,7 +221,9 @@ struct LibraryView: View {
                                     }
                                     Spacer(minLength: 0)
                                 }
-                                .accessibilityElement(children: .combine)
+                                // Said once: the title, then the state.
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(item.title)
                                 .accessibilityValue("در حال دانلود، " + Format.fa(Int(fraction * 100)) + " درصد")
                                 .accessibilityAction(named: "لغو دانلود") { downloads.cancel(key: item.id) }
                                 // The same ring and stop square as on the book page.
@@ -269,7 +289,7 @@ private struct DownloadRow: View {
         let current = player.track.map { DownloadStore.key(for: $0) == item.id } ?? false
         let meta = [Format.length(seconds: (Double(item.durationMs) ?? 0) / 1000), item.bytes.map(Format.bytes) ?? ""].filter { !$0.isEmpty }.joined(separator: "، ")
         HStack(spacing: 12) {
-            Artwork(link: item.image, title: "", symbol: "headphones")
+            Artwork(link: item.image, title: "", symbol: item.source?.artSymbol ?? "headphones")
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 3) {
@@ -282,7 +302,8 @@ private struct DownloadRow: View {
         }
         .frame(minHeight: 52)
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.title)
         .accessibilityValue(current ? (player.isPlaying ? "در حال پخش" : "متوقف") : meta)
         .accessibilityAddTraits(.startsMediaSession)
     }
@@ -466,7 +487,7 @@ struct SettingsView: View {
             } header: {
                 ListHeader(text: "پخش")
             } footer: {
-                Text("سرعت پیش‌فرض همهٔ پخش‌ها؛ در پخش‌کننده هم می‌توانید آن را عوض کنید.")
+                Text("سرعت پیش‌فرض کتاب‌ها و برنامه‌ها؛ در پخش‌کننده هم می‌توانید آن را عوض کنید.")
             }
 
             Section {
@@ -475,7 +496,7 @@ struct SettingsView: View {
             } header: {
                 ListHeader(text: "دانلود")
             } footer: {
-                Text("وقتی این گزینه روشن باشد، فقط با وای‌فای دانلود می‌شود و از اینترنت همراه استفاده نمی‌شود.")
+                Text("دانلودها از اینترنت همراه استفاده نمی‌کنند؛ پخش آنلاین با هر اینترنتی کار می‌کند.")
             }
 
             // Once shown, the rows stay after clearing (showing ۰), rather than vanishing under the finger.
@@ -506,7 +527,7 @@ struct SettingsView: View {
                 Button("پاک کردن محل توقف پخش", role: .destructive) { confirmPositions = true }
                     .foregroundStyle(Theme.live)
             } header: {
-                ListHeader(text: "پاک کردن داده‌ها")
+                ListHeader(text: "داده‌های ذخیره‌شده")
             } footer: {
                 Text("علاقه‌مندی‌ها، تاریخچه و محل توقف پخش از راه iCloud میان آیفون، آی‌پد و اپل واچ شما همگام می‌شوند. دانلودها فقط روی همین دستگاه‌اند.")
             }

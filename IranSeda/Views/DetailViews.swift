@@ -514,16 +514,17 @@ private struct EpisodeRow: View {
         } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        // Not heard yet: a small dot, as in Podcasts.
-                        if done == nil && !on {
-                            Circle().fill(Color.accentColor).frame(width: 7, height: 7)
-                                .accessibilityHidden(true)
+                    Text(title)
+                        .font(.vz(.body, on ? .semibold : .medium))
+                        .foregroundStyle(on ? Color.accentColor : Color.primary)
+                        // Not heard yet: a small dot in the margin, as in Podcasts; titles keep one edge.
+                        .overlay(alignment: .leading) {
+                            if done == nil && !on {
+                                Circle().fill(Color.accentColor).frame(width: 7, height: 7)
+                                    .offset(x: -13)
+                                    .accessibilityHidden(true)
+                            }
                         }
-                        Text(title)
-                            .font(.vz(.body, on ? .semibold : .medium))
-                            .foregroundStyle(on ? Color.accentColor : Color.primary)
-                    }
                     let started = (done ?? 0) > 0 && (done ?? 0) < 0.99
                     let caption = started && length > 0
                         ? Format.length(seconds: length * (1 - (done ?? 0))) + " مانده"

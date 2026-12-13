@@ -20,6 +20,7 @@ enum Demo {
         else if l.contains("details") { json = detailJSON }
         else if l.contains("serialhome") || l.contains("programhome") { json = homeJSON }
         else if l.hasSuffix("/radio/") { json = radioJSON }
+        else if l.contains("serialepisodes") { json = serialEpisodesJSON }
         else { json = feedJSON }
         return Data(json.utf8)
     }
@@ -95,6 +96,13 @@ enum Demo {
     private static func box(_ id: Int, _ title: String, _ by: String, type: String = "9", duration: String = "5317000") -> String {
         let url = type == "7" ? "/book/serialhome/?p=\(id)" : "/book/Details/?g=\(id)"
         return "{\"ItemID\":\"\(id)\",\"image\":\"\",\"URL\":\"\(url)\",\"URLType\":\"\(type)\",\"title\":\"\(title)\",\"duration\":\"\(duration)\",\"tags\":[{\"tagname\":\"\",\"tagvalue\":\"\(by)\"}]}"
+    }
+
+    /// The series' own episodes (so the demo series does not show a book that is playing).
+    private static var serialEpisodesJSON: String {
+        let rows = [box(41, "قسمت ۱: فانوس دریایی", "۲۴ دقیقه"), box(42, "قسمت ۲: کشتی گمشده", "۲۲ دقیقه"),
+                    box(43, "قسمت ۳: صدای موج", "۲۵ دقیقه"), box(44, "قسمت ۴: جشن ماهیگیران", "۲۳ دقیقه")]
+        return "{\"PageTitle\":\"قسمت‌ها\",\"Containers\":[{\"Title\":\"قسمت‌ها\",\"isHorizontal\":\"0\",\"boxes\":[" + rows.joined(separator: ",") + "]}]}"
     }
 
     private static var feedJSON: String {

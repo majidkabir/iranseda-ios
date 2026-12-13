@@ -8,6 +8,8 @@ struct WidgetSnapshot: Codable {
         var title: String
         var subtitle: String
         var isStation: Bool
+        /// A small cover saved in the App Group (file name), when the app had it at hand.
+        var thumb: String? = nil
 
         var url: URL {
             var parts = URLComponents()
@@ -34,6 +36,11 @@ struct WidgetSnapshot: Codable {
         guard let data = UserDefaults(suiteName: group)?.data(forKey: key),
               let snapshot = try? JSONDecoder().decode(WidgetSnapshot.self, from: data) else { return WidgetSnapshot() }
         return snapshot
+    }
+
+    /// Where widget covers are kept, shared with the extension.
+    static var thumbFolder: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?.appendingPathComponent("thumbs", isDirectory: true)
     }
 
     func save() {

@@ -159,7 +159,7 @@ private struct PlayerControls: View {
 
     private var playButton: some View {
         Button {
-            Haptics.tap()
+            Haptics.transport()
             player.toggle()
         } label: {
             ZStack {
@@ -184,7 +184,7 @@ private struct PlayerControls: View {
     /// Transport controls are a universal sign and are never mirrored, as on iPhone.
     private func control(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button {
-            Haptics.tap()
+            Haptics.transport()
             action()
         } label: {
             Image(systemName: symbol)
@@ -198,7 +198,7 @@ private struct PlayerControls: View {
 
     private func skip(forward: Bool) -> some View {
         Button {
-            Haptics.tap()
+            Haptics.transport()
             player.skip(forward ? 15 : -15)
         } label: {
             ZStack {
@@ -219,43 +219,32 @@ private struct PlayerOptions: View {
     @EnvironmentObject private var nav: WatchNav
 
     var body: some View {
+        ScrollViewReader { proxy in
         List {
-            if !Demo.isOn && (player.isLive || (player.album?.items.count ?? 0) > 1) {
-                // Where you are: what the system page does not say.
+            if player.isLive && !Demo.isOn {
+                // What is on air: what the system page does not say.
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
-                        if player.isLive {
-                            LiveBadge(compact: true)
-                            WatchLiveNow()
-                        } else if let count = player.album?.items.count, count > 1 {
-                            HStack {
-                                Button { Haptics.tap(); player.previous() } label: {
-                                    Image(systemName: "backward.end.fill").frame(width: 40, height: 40)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(!player.hasPrevious)
-                                .accessibilityLabel("بخش قبلی")
-                                Spacer(minLength: 0)
-                                Text("بخش " + Format.fa(player.index + 1) + " از " + Format.fa(count))
-                                    .font(.vz(.footnote, .semibold))
-                                Spacer(minLength: 0)
-                                Button { Haptics.tap(); player.next() } label: {
-                                    Image(systemName: "forward.end.fill").frame(width: 40, height: 40)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(!player.hasNext)
-                                .accessibilityLabel("بخش بعدی")
-                            }
-                            .environment(\.layoutDirection, .leftToRight)
-                        }
+                        LiveBadge(compact: true)
+                        WatchLiveNow()
                     }
                 }
             }
+            if let source = player.source {
+                // The book or station page, as the tappable subtitle on iPhone.
+                Button {
+                    nav.showPlayer = false
+                    nav.pendingPage = source
+                } label: {
+                    Label(source.kind == .channel ? "صفحهٔ شبکه" : (source.kind == .home ? "صفحهٔ سریال" : "صفحهٔ کتاب"),
+                          systemImage: "arrow.up.forward.square")
+                }
+            }
             if let album = player.album, album.items.count > 1 {
-                Section(header: WatchHeader(text: "بخش‌ها")) {
+                Section(header: WatchHeader(text: "بخش " + Format.fa(player.index + 1) + " از " + Format.fa(album.items.count))) {
                     ForEach(Array(album.items.enumerated()), id: \.offset) { index, track in
                         Button {
-                            Haptics.tap()
+                            Haptics.transport()
                             player.jump(to: index)
                         } label: {
                             HStack {
@@ -269,6 +258,7 @@ private struct PlayerOptions: View {
                                 }
                             }
                         }
+                        .id(index)
                     }
                 }
             }
@@ -311,6 +301,8 @@ private struct PlayerOptions: View {
                     nav.showPlayer = false
                 }
             }
+        }
+        .onAppear { if player.index > 2 { proxy.scrollTo(player.index, anchor: .center) } }
         }
     }
 }

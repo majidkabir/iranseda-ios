@@ -239,12 +239,35 @@ final class Library: ObservableObject {
         updateWidget()
     }
 
+    /// A 300 px copy of a cover the app already has in memory, written once for the widget.
+    private static func widgetThumb(for link: String) -> String? {
+        #if os(iOS)
+        guard !link.isEmpty, let url = API.resolve(link), let folder = WidgetSnapshot.thumbFolder else { return nil }
+        let name = String(link.unicodeScalars.reduce(UInt64(5381)) { ($0 &* 33) &+ UInt64($1.value) }) + ".jpg"
+        let file = folder.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: file.path) { return name }
+        guard let image = ImageStore.cached(url) else { return nil }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let side: CGFloat = 300
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
+        let small = renderer.jpegData(withCompressionQuality: 0.8) { _ in
+            let scale = max(side / image.size.width, side / image.size.height)
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))
+        }
+        return (try? small.write(to: file)) != nil ? name : nil
+        #else
+        return nil
+        #endif
+    }
+
     /// Hands the widget the last played item and up to three stations (favourites first), and
     /// what is playing now. Also called by the player when playback starts or stops.
     func updateWidget() {
         guard !Demo.isOn else { return }
         func entry(_ item: SavedItem) -> WidgetSnapshot.Entry {
-            WidgetSnapshot.Entry(id: item.id, title: item.title, subtitle: item.subtitle, isStation: item.kind == .channel)
+            WidgetSnapshot.Entry(id: item.id, title: item.title, subtitle: item.subtitle, isStation: item.kind == .channel,
+                                 thumb: Self.widgetThumb(for: item.image))
         }
         var stations = favorites.filter { $0.kind == .channel }
         for item in recents where item.kind == .channel && !stations.contains(where: { $0.id == item.id }) {

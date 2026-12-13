@@ -241,11 +241,13 @@ struct LiveTab: View {
     /// From the schedule, kept current by the clock: on air now, and the next few.
     @State private var now: ScheduleRecord?
     @State private var upcoming: [ScheduleRecord] = []
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Loader(load: { try await API.get(LiveInfo.self, url) }) { info in
             let on = channel.map { player.isOn(channel: $0.id) } ?? false
-            let side: CGFloat = sizeClass == .regular ? 300 : 210
+            // At the largest text sizes the picture steps back, so "پخش زنده" stays in view.
+            let side: CGFloat = typeSize.isAccessibilitySize ? 96 : (sizeClass == .regular ? 300 : 210)
             // The schedule knows when a programme ends; the live info is read once.
             let title = Format.dropLiveTag(now?.programname ?? info.name)
             ScrollView {

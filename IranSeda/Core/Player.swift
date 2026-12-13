@@ -86,8 +86,13 @@ final class Player: ObservableObject {
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.mediaServicesReset() }
         })
-        observers.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.trackEnded() }
+        observers.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            Task { @MainActor in
+                // Only the item playing now moves the queue on, never one replaced a moment ago.
+                guard let self, item == nil || item === self.av.currentItem else { return }
+                self.trackEnded()
+            }
         })
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let typeValue = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
@@ -168,7 +173,8 @@ final class Player: ObservableObject {
         position = 0
         album = detail
         self.source = source
-        artwork = nil
+        // The girih tile at once, then the real cover: the lock screen never shows a blank square.
+        if !Demo.isOn, let tile = placeholderArt() { artwork = MPMediaItemArtwork(boundsSize: tile.size) { _ in tile } } else { artwork = nil }
         loadArtwork(detail.cover)
         if let source { Library.shared.addRecent(source) }
         start(index: first)
@@ -304,7 +310,10 @@ final class Player: ObservableObject {
         guard seconds.isFinite, album != nil else { return }
         position = seconds
         if let item = av.currentItem, item.duration.seconds.isFinite, item.duration.seconds > 0 {
+            let changed = abs(duration - item.duration.seconds) > 1
             duration = item.duration.seconds
+            // The stream's real length: the lock screen's scrubber follows.
+            if changed { updateNowPlaying() }
         }
         if abs(seconds - lastSaved) > 10 { saveResume() }
     }
@@ -481,11 +490,11 @@ final class Player: ObservableObject {
             return .success
         }
         center.nextTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.next() }
+            Task { @MainActor in if self?.isLive == true { await self?.switchStation(by: 1) } else { self?.next() } }
             return .success
         }
         center.previousTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.previous() }
+            Task { @MainActor in if self?.isLive == true { await self?.switchStation(by: -1) } else { self?.previous() } }
             return .success
         }
         center.skipForwardCommand.preferredIntervals = [15]
@@ -529,10 +538,12 @@ final class Player: ObservableObject {
         center.skipBackwardCommand.isEnabled = !isLive
         center.changePlaybackPositionCommand.isEnabled = !isLive
         // As in Podcasts: the lock screen and AirPods skip ±15 s rather than jumping a whole part.
-        center.nextTrackCommand.isEnabled = false
-        center.previousTrackCommand.isEnabled = false
+        // On live radio, next/previous (steering wheel, CarPlay, AirPods) step through your stations.
+        center.nextTrackCommand.isEnabled = isLive
+        center.previousTrackCommand.isEnabled = isLive
         center.changePlaybackRateCommand.isEnabled = !isLive
-        center.pauseCommand.isEnabled = !isLive
+        // Live can be paused too ("Siri, pause", car buttons): pausing stops, play reconnects.
+        center.pauseCommand.isEnabled = true
         center.stopCommand.isEnabled = isLive
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
@@ -561,6 +572,8 @@ final class Player: ObservableObject {
     /// With the speaker setting on, it plays from the watch itself.
     func configureWatchSession() {
         let session = AVAudioSession.sharedInstance()
+        // A new route needs the session off first, or the change can fail silently.
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
         if Self.useWatchSpeaker {
             try? session.setCategory(.playback, mode: .spokenAudio)
         } else {
@@ -622,6 +635,20 @@ final class Player: ObservableObject {
     }
 
     /// The cover for the lock screen, Control Center, CarPlay and the watch's own Now Playing.
+    /// Live radio: the next or previous of your favourite stations (or of all stations, when you
+    /// keep fewer than two), wrapping around.
+    func switchStation(by step: Int) async {
+        guard isLive, let list = try? await API.get(RadioList.self, API.radioPath) else { return }
+        let favourites = Library.shared.favorites.filter { $0.kind == .channel }.compactMap { saved in
+            list.channels.first { $0.id == saved.ref }
+        }
+        let ring = favourites.count >= 2 ? favourites : list.channels
+        guard !ring.isEmpty else { return }
+        let here = ring.firstIndex { $0.id == source?.ref } ?? -1
+        let next = ring[((here + step) % ring.count + ring.count) % ring.count]
+        try? await Playback.playLive(next)
+    }
+
     private func loadArtwork(_ link: String) {
         guard !Demo.isOn else { return }
         Task { [weak self] in

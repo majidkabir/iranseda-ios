@@ -25,6 +25,9 @@ struct SedaProvider: TimelineProvider {
 struct SedaWidgetView: View {
     let snapshot: WidgetSnapshot
     @Environment(\.widgetFamily) private var family
+    /// Tinted and clear Home Screens: no solid fills, the glyphs take the system tint.
+    @Environment(\.widgetRenderingMode) private var renderingMode
+    private var fill: Color { renderingMode == .fullColor ? accent : Color.primary.opacity(0.15) }
 
     private let accent = Color(red: 0.04, green: 0.48, blue: 0.34)
 
@@ -134,7 +137,8 @@ struct SedaWidgetView: View {
                                     .font(.vz(.caption))
                                     .foregroundStyle(.white)
                                     .frame(width: 26, height: 26)
-                                    .background(accent, in: Circle())
+                                    .background(fill, in: Circle())
+                                    .widgetAccentable()
                                 Text(station.title).font(.vz(.footnote, .medium)).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
@@ -152,15 +156,29 @@ struct SedaWidgetView: View {
         }
     }
 
+    /// The item's cover when the app saved one, else the kind's symbol on the accent.
+    @ViewBuilder private func cover(_ entry: WidgetSnapshot.Entry, side: CGFloat) -> some View {
+        if let name = entry.thumb, let folder = WidgetSnapshot.thumbFolder,
+           let image = UIImage(contentsOfFile: folder.appendingPathComponent(name).path) {
+            DesaturatedCover(image: image)
+                .frame(width: side, height: side)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: entry.isStation ? "dot.radiowaves.left.and.right" : "headphones")
+                .font(.vz(.headline))
+                .foregroundStyle(.white)
+                .frame(width: side, height: side)
+                .background(fill, in: RoundedRectangle(cornerRadius: 10))
+                .widgetAccentable()
+                .accessibilityHidden(true)
+        }
+    }
+
     private func resume(_ entry: WidgetSnapshot.Entry) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top) {
-                Image(systemName: entry.isStation ? "dot.radiowaves.left.and.right" : "headphones")
-                    .font(.vz(.headline))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(accent, in: RoundedRectangle(cornerRadius: 10))
-                    .accessibilityHidden(true)
+                cover(entry, side: 44)
                 Spacer(minLength: 0)
                 // Plays (or pauses) right from the widget, without opening the app.
                 let playing = snapshot.playingID == entry.id
@@ -169,7 +187,8 @@ struct SedaWidgetView: View {
                         .font(.vz(.subheadline, .bold))
                         .foregroundStyle(.white)
                         .frame(width: 36, height: 36)
-                        .background(accent, in: Circle())
+                        .background(fill, in: Circle())
+                        .widgetAccentable()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(playing ? (entry.isStation ? "توقف " : "مکث ") + entry.title : (entry.isStation ? "پخش زنده " : "ادامهٔ پخش ") + entry.title)
@@ -241,5 +260,17 @@ struct SedaWidget: Widget {
         .configurationDisplayName("Seda+")
         .description("ادامهٔ شنیدن و شبکه‌های دلخواه شما، روی صفحهٔ اصلی و صفحهٔ قفل.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+/// A cover that turns grey on tinted Home Screens (iOS 18), instead of a flat tinted block.
+private struct DesaturatedCover: View {
+    let image: UIImage
+    var body: some View {
+        if #available(iOS 18, *) {
+            Image(uiImage: image).resizable().widgetAccentedRenderingMode(.desaturated).scaledToFill()
+        } else {
+            Image(uiImage: image).resizable().scaledToFill()
+        }
     }
 }

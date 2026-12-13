@@ -163,6 +163,8 @@ struct RoutePicker: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
         view.prioritizesVideoDevices = false
+        // The system's own label is English ("AirPlay").
+        view.accessibilityLabel = "خروجی صدا"
         view.tintColor = .label
         view.activeTintColor = UIColor(named: "AccentColor")
         return view
@@ -240,6 +242,7 @@ struct VoiceLine: View {
                         .font(.vz(.caption))
                         .foregroundStyle(Theme.secondaryText)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         // Full names for VoiceOver, not the shortened card line.
                         .accessibilityLabel(line)
                         .transition(.opacity)
@@ -262,10 +265,10 @@ struct VoiceLine: View {
         guard let colon = line.range(of: ": ") else { return line }
         let rest = String(line[colon.upperBound...])
         if rest.isEmpty { return "" }
-        // Several voices on a narrow card: the first one only, so the name is never cut mid-word
-        // (the full list is on the book's page and in the VoiceOver label).
+        // Several voices on a narrow card: the first, "and others" (the full list is on the book's
+        // page and in the VoiceOver label). The line shrinks a little rather than cut a name.
         if let and = rest.range(of: " و ") ?? rest.range(of: "، ") {
-            return "با صدای " + String(rest[..<and.lowerBound])
+            return "با صدای " + String(rest[..<and.lowerBound]) + " و دیگران"
         }
         return "با صدای " + rest
     }
@@ -279,7 +282,8 @@ private struct FavoriteSwipe: ViewModifier {
     func body(content: Content) -> some View {
         if let item = box.saved {
             let on = library.isFavorite(item)
-            content.swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            // No full swipe (a favourite should not vanish by accident); a light tap when it changes.
+            content.swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button {
                     Haptics.tap()
                     library.toggleFavorite(item)
@@ -289,6 +293,7 @@ private struct FavoriteSwipe: ViewModifier {
                 .accessibilityLabel(on ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها")
                 .tint(on ? .gray : .red)
             }
+            .sensoryFeedback(.impact(weight: .light), trigger: on)
         } else {
             content
         }

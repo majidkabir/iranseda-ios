@@ -34,6 +34,8 @@ struct SedaWatchApp: App {
 @MainActor
 final class WatchNav: ObservableObject {
     @Published var showPlayer = false
+    /// A book or station page to open after the player closes (from its options).
+    @Published var pendingPage: SavedItem?
 
     /// Runs a "play" action, then shows the player.
     func play(_ work: () async throws -> Void) async throws {
@@ -48,7 +50,8 @@ struct WatchRoot: View {
 
     var body: some View {
         NavigationStack {
-            demoRoot ?? AnyView(WatchHome())
+            (demoRoot ?? AnyView(WatchHome()))
+                .navigationDestination(item: $nav.pendingPage) { SavedDestination(item: $0) }
         }
         .sheet(isPresented: $nav.showPlayer) {
             // A sheet starts a new environment on the watch: set the direction again.
@@ -130,7 +133,7 @@ struct WatchHome: View {
                     MenuLabel(title: "رادیو", symbol: "dot.radiowaves.left.and.right", color: .red)
                 }
                 NavigationLink { HubsScreen() } label: {
-                    MenuLabel(title: "کتاب و پادکست", symbol: "books.vertical.fill", color: .purple)
+                    MenuLabel(title: "مجموعه‌ها", symbol: "books.vertical.fill", color: .purple)
                 }
                 NavigationLink { SearchScreen() } label: {
                     MenuLabel(title: "جست‌وجو", symbol: "magnifyingglass", color: .blue)
@@ -184,17 +187,15 @@ struct NowPlayingRow: View {
             Artwork(link: player.album?.cover ?? "", title: player.subtitle, symbol: player.isLive ? "dot.radiowaves.left.and.right" : "headphones")
                 .frame(width: 36, height: 36)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-            // The book first, then the part: "نام من سرخ" over "فصل اول: من مرده‌ام".
-            let book = player.isLive ? Format.dropLiveTag(player.title) : (player.album?.displayTitle ?? player.title)
-            let part = player.isLive ? player.subtitle : (book == player.title ? player.subtitle : player.title)
+            // The same order as the iPhone's mini player: what is playing, then where it is from.
             VStack(alignment: .leading, spacing: 1) {
-                Text(book).font(.vz(.footnote, .semibold)).lineLimit(2)
-                Text(part).font(.vz(.caption2)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                Text(Format.dropLiveTag(player.title)).font(.vz(.footnote, .semibold)).lineLimit(2)
+                Text(player.subtitle).font(.vz(.caption2)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
             }
             Spacer(minLength: 0)
-            // A waveform while sound plays; a dim play sign when paused (not a pause button).
-            Image(systemName: player.isPlaying ? "waveform" : "play.fill")
-                .opacity(player.isPlaying ? 1 : 0.6)
+            // Always the "now playing" sign: moving while sound plays, still and dim when paused.
+            Image(systemName: "waveform")
+                .opacity(player.isPlaying ? 1 : 0.5)
                 .waving(player.isPlaying)
                 .foregroundStyle(.white)
         }
@@ -207,10 +208,15 @@ struct NowPlayingRow: View {
 private struct BoldTextReader<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(\.legibilityWeight) private var weight
+    /// Set after Font.boldText, so the redraw this triggers picks the right faces.
+    @State private var applied = false
 
     var body: some View {
-        let bold = weight == .bold
-        Font.boldText = bold
-        return content().id(bold)
+        content()
+            .id(applied)
+            .onChange(of: weight, initial: true) { _, new in
+                Font.boldText = new == .bold
+                applied = new == .bold
+            }
     }
 }

@@ -378,7 +378,8 @@ struct HubsScreen: View {
                 }
             }
         }
-        .watchTitle("کتاب‌ها")
+        .navigationTitle("مجموعه‌ها")
+        .nowPlayingButton()
         .nowPlayingButton()
     }
 }
@@ -572,7 +573,8 @@ struct DetailScreen: View {
             List {
                 Section {
                     Artwork(link: detail.cover, title: "", symbol: "headphones")
-                        .frame(width: 72, height: 72)
+                        // Small enough that the play button is on the first screen.
+                        .frame(width: 56, height: 56)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
@@ -843,6 +845,19 @@ struct SearchScreen: View {
         let stations = model.matchingChannels(trimmed)
         let found = model.hubs.filter { !$0.boxes.isEmpty }
         List {
+            // The query in the app's own Persian face, right to left, with the magnifier on the
+            // reading side; tapping it opens the system's dictation and Scribble input.
+            TextFieldLink(prompt: Text("کتاب، راوی، شبکه")) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Text(query.isEmpty ? "جست‌وجو" : query)
+                        .font(.vz(.body))
+                        .foregroundStyle(query.isEmpty ? .secondary : .primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            } onSubmit: { query = $0 }
+            .accessibilityLabel(query.isEmpty ? "جست‌وجو" : "جست‌وجو: " + query)
             if trimmed.count < 2 {
                 Text("نام کتاب، راوی، برنامه یا شبکه را بگویید یا بنویسید.")
                     .font(.vz(.footnote))
@@ -886,7 +901,6 @@ struct SearchScreen: View {
             }
         }
         // The system search field: dictation and Scribble, drawn as one clean field.
-        .searchable(text: $query, prompt: "کتاب، راوی، شبکه")
         .navigationDestination(item: $stationPage) { id in
             if let channel = stations.first(where: { $0.id == id }) { ChannelScreen(channel: channel) }
         }
@@ -1101,10 +1115,15 @@ private struct WatchSeriesPlay: View {
     @EnvironmentObject private var nav: WatchNav
     @EnvironmentObject private var player: Player
     @State private var items: [SavedItem] = []
+    @State private var loaded = false
 
     var body: some View {
         Group {
-            if !items.isEmpty {
+            if !loaded {
+                // In place from the start, so the rows below do not jump when the episodes arrive.
+                Label { Text("پخش").font(.vz(.headline)) } icon: { ProgressView() }
+                    .foregroundStyle(.secondary)
+            } else if !items.isEmpty {
                 let started = items.first { (Player.progress(for: $0) ?? 0) > 0.01 && (Player.progress(for: $0) ?? 0) < 0.99 }
                 let target = started ?? items[0]
                 let on = player.isOn(target)
@@ -1129,6 +1148,7 @@ private struct WatchSeriesPlay: View {
             } else if let page = try? await API.get(FeedPage.self, tab.feedAddress) {
                 items = page.Containers.flatMap(\.boxes).prefix(10).compactMap(\.saved).filter { $0.kind != .home }
             }
+            loaded = true
         }
     }
 }

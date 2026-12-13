@@ -245,30 +245,26 @@ struct RootView: View {
         }
     }
 
-    /// Widget taps arrive as sedaplus://open?id=<saved item id>: play that item and show the player.
+    /// Widget taps arrive as sedaplus://open?id=<saved item id>. A tap on the widget's body opens
+    /// that item (its player if it is the one loaded, otherwise its page) and never starts sound
+    /// by itself: only the widget's play button does that.
     @MainActor private func open(_ url: URL) {
         guard url.scheme == WidgetSnapshot.scheme,
               let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value,
               let item = Library.shared.item(withID: id) else { return }
-        if item.kind == .home { nav.tab = .library; return }
-        Task {
-            do {
-                try await Playback.play(saved: item)
-                nav.showPlayer = true
-            } catch {
-                linkFailure = Format.message(for: error)
-            }
-        }
+        if player.isOn(item) { nav.showPlayer = true; return }
+        nav.pendingPage = item
     }
 
     private func page<Content: View>(_ tab: RootTab, @ViewBuilder _ content: () -> Content) -> some View {
         NavigationStack {
             content()
                 .modifier(PendingPageHost(tab: tab))
-                .modifier(SoftBottomEdge())
-                // Room under the last row, so nothing rests under the mini player.
-                .contentMargins(.bottom, player.album == nil ? 16 : 72, for: .scrollContent)
         }
+        // On the stack, so pushed pages (Settings, a book, a station) get them too: a soft edge,
+        // and room under the last row so nothing rests under the mini player.
+        .modifier(SoftBottomEdge())
+        .contentMargins(.bottom, player.album == nil ? 16 : 72, for: .scrollContent)
             .modifier(LegacyMiniPlayer(namespace: playerZoom, tab: tab))
     }
 

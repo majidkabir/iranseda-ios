@@ -11,7 +11,6 @@ struct MiniPlayer: View {
     @EnvironmentObject private var player: Player
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         HStack(spacing: 10) {
@@ -36,8 +35,8 @@ struct MiniPlayer: View {
                                     Text("، " + station).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
                                 }
                             }
-                        } else if !typeSize.isAccessibilitySize {
-                            // .secondary is vibrant on the accessory's glass.
+                        } else {
+                            // .secondary is vibrant on the accessory's glass; kept at large sizes too.
                             Text(player.subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
@@ -53,11 +52,15 @@ struct MiniPlayer: View {
             .accessibilityLabel("پخش‌کننده: \(Format.dropLiveTag(player.title))")
             .accessibilityValue(miniValue)
             .accessibilityHint("پخش‌کننده را باز می‌کند")
-            .accessibilityAction(named: "۱۵ ثانیه عقب") { if !player.isLive { player.skip(-15) } }
+            .accessibilityActions {
+                if !player.isLive {
+                    Button("۱۵ ثانیه عقب") { player.skip(-15) }
+                    Button("۱۵ ثانیه جلو") { player.skip(15) }
+                }
+            }
             .accessibilityShowsLargeContentViewer {
                 Label(Format.dropLiveTag(player.title), systemImage: player.isLive ? "dot.radiowaves.left.and.right" : "headphones")
             }
-            .accessibilityAction(named: "۱۵ ثانیه جلو") { if !player.isLive { player.skip(15) } }
 
             // Play and skip read left to right, as in the full player: ⏯ then ↻۱۵.
             HStack(spacing: 10) {
@@ -121,8 +124,8 @@ struct MiniPlayer: View {
         .padding(.vertical, style == .accessory ? 0 : 6)
         .background {
             if style == .floating {
-                // Material plus a wash of the page colour, so rows scrolling under it never show through as ghost text.
-                Capsule().fill(.thickMaterial).overlay(Capsule().fill(Color(.systemBackground).opacity(reduceTransparency ? 1 : 0.85))).shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+                // Solid, so rows scrolling under it never show through as ghost text.
+                Capsule().fill(Color(.secondarySystemGroupedBackground)).shadow(color: .black.opacity(0.12), radius: 12, y: 4)
             }
         }
         // A bar this small grows only so far; long-press shows the large content viewer, and the player itself scales fully.
@@ -493,7 +496,11 @@ struct NowPlayingView: View {
                 }
                 if !player.isLive {
                     Button { Haptics.success(); player.sleepAtTrackEnd() } label: {
-                        Label("پایان همین بخش", systemImage: player.sleepAtEndOfTrack ? "checkmark" : "text.badge.checkmark")
+                        if player.sleepAtEndOfTrack {
+                            Label("پایان همین بخش", systemImage: "checkmark")
+                        } else {
+                            Text("پایان همین بخش")
+                        }
                     }
                 }
                 ForEach(sleepOptions, id: \.self) { minutes in
@@ -520,10 +527,10 @@ struct NowPlayingView: View {
                     .frame(height: min(optionSize, 34) + 6)
                 Text("خروجی صدا").font(.vz(.footnote)).foregroundStyle(.primary.opacity(0.7))
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.center)
+                    // The picker itself carries the Persian name: one stop for VoiceOver.
+                    .accessibilityHidden(true)
             }
             .frame(maxWidth: .infinity, minHeight: 52)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("خروجی صدا")
 
             if (player.album?.items.count ?? 0) > 1 {
                 Button { showQueue = true } label: {
@@ -640,7 +647,8 @@ private struct LiveNowNext: View {
                     HStack(spacing: 10) {
                         Text(Format.time(epochMs: now.start))
                         if (0...1).contains(done) {
-                            ProgressLine(value: done).frame(height: 4)
+                            // Neutral, thin and without a knob: a measure of the programme, not a scrubber.
+                            ProgressLine(value: done, fill: .primary.opacity(0.8)).frame(height: 3)
                         } else {
                             Spacer().task { if done > 1 { reloads += 1 } }
                         }
@@ -672,8 +680,8 @@ private struct LiveNowNext: View {
             }
             if let next {
                 // What comes next, as a quiet line under the timeline.
-                (Text("بعدی: ").foregroundStyle(.primary.opacity(0.75)) + Text(Format.dropLiveTag(next.programname)).font(.vz(.subheadline, .semibold))
-                 + Text("، از " + Format.time(epochMs: next.start)).foregroundStyle(.primary.opacity(0.75)))
+                // Its start time is already at the end of the line above.
+                (Text("بعدی: ").foregroundStyle(.primary.opacity(0.75)) + Text(Format.dropLiveTag(next.programname)).font(.vz(.subheadline, .semibold)))
                     .font(.vz(.subheadline))
                     .lineLimit(1)
             }
@@ -907,7 +915,11 @@ private struct Scrubber: View {
     let onEnd: (Double) -> Void
     var onCancel: () -> Void = {}
     @State private var dragging = false
-    @State private var startValue: Double = 0
+    @State private var current: Double = 0
+    @State private var lastX: CGFloat = 0
+    /// 1, ½ or ¼: sliding the finger down from the bar seeks more finely, as in Music.
+    @State private var fine: Double = 1
+    @State private var atEdge = false
 
     var body: some View {
         GeometryReader { geo in
@@ -919,31 +931,51 @@ private struct Scrubber: View {
             }
             .frame(height: dragging ? 11 : 5)
             .frame(maxHeight: .infinity)
+            .overlay(alignment: .top) {
+                if dragging && fine < 1 {
+                    Text(fine == 0.5 ? "پیمایش نیم‌سرعت" : "پیمایش دقیق")
+                        .font(.vz(.caption, .semibold))
+                        .foregroundStyle(.primary.opacity(0.8))
+                        .offset(y: -18)
+                        .transition(.opacity)
+                }
+            }
             .contentShape(Rectangle())
             .gesture(
-                DragGesture(minimumDistance: 0)
+                DragGesture(minimumDistance: 4)
                     .onChanged { drag in
                         if !dragging {
                             dragging = true
-                            startValue = value
+                            current = value
+                            lastX = 0
                         }
-                        // Relative drag: grabbing anywhere does not jump; moving the finger moves time.
-                        let delta = Double(drag.translation.width / max(geo.size.width, 1)) * total
-                        onDrag(min(max(startValue + delta, 0), total))
+                        let down = drag.translation.height
+                        fine = down > 100 ? 0.25 : (down > 40 ? 0.5 : 1)
+                        // Relative and incremental: grabbing anywhere does not jump, and the speed
+                        // can change mid-drag without the knob leaping.
+                        let dx = drag.translation.width - lastX
+                        lastX = drag.translation.width
+                        current = min(max(current + Double(dx / max(geo.size.width, 1)) * total * fine, 0), total)
+                        let edge = current <= 0 || current >= total
+                        if edge != atEdge { atEdge = edge }
+                        onDrag(current)
                     }
                     .onEnded { drag in
                         // Drag only, as in Music and Podcasts: a tap or a brush never seeks.
                         dragging = false
+                        fine = 1
                         guard abs(drag.translation.width) >= 3 else { onCancel(); return }
-                        let delta = Double(drag.translation.width / max(geo.size.width, 1)) * total
-                        onEnd(min(max(startValue + delta, 0), total))
+                        onEnd(current)
                     }
             )
             .animation(.spring(duration: 0.25), value: dragging)
+            .animation(.easeInOut(duration: 0.15), value: fine)
         }
         // A 44 pt target around the slim bar.
         .frame(height: 44)
         .sensoryFeedback(.impact(weight: .light), trigger: dragging)
+        // A tick at the start and the end of the file.
+        .sensoryFeedback(.impact(weight: .medium), trigger: atEdge) { _, new in new }
         .environment(\.layoutDirection, .leftToRight)
     }
 }

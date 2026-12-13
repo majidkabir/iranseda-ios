@@ -129,17 +129,9 @@ struct HubGrid: View {
         // One column at the largest text sizes, so tiles keep one height and names stay whole.
         let columns = typeSize.isAccessibilitySize ? [GridItem(.flexible())]
             : [GridItem(.adaptive(minimum: sizeClass == .regular ? 220 : 150), spacing: 12)]
-        // On a phone, an odd last tile takes the full width instead of sitting alone in its row.
-        let pairs = sizeClass != .regular && !typeSize.isAccessibilitySize && hubs.count % 2 == 1
-        VStack(spacing: 12) {
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(pairs ? Array(hubs.dropLast()) : hubs) { hub in
-                    NavigationLink { HubView(hub: hub) } label: { HubTile(hub: hub) }
-                        .buttonStyle(.plain)
-                }
-            }
-            if pairs, let last = hubs.last {
-                NavigationLink { HubView(hub: last) } label: { HubTile(hub: last) }
+        LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(hubs) { hub in
+                NavigationLink { HubView(hub: hub) } label: { HubTile(hub: hub) }
                     .buttonStyle(.plain)
             }
         }
@@ -205,7 +197,8 @@ struct SavedCard: View {
                 .buttonStyle(.plain)
                 HStack(spacing: 2) {
                     if item.kind != .home {
-                        AsyncButton { try await play(on: on) } label: {
+                        // Only a sign: the picture under it is the one play target.
+                        Group {
                             Image(systemName: on && player.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.vz(.caption, .bold))
                                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -214,9 +207,8 @@ struct SavedCard: View {
                                 .frame(width: 30, height: 30)
                                 .background(.white, in: Circle())
                                 .frame(width: 44, height: 44)
-                                .contentShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .allowsHitTesting(false)
                     }
                     if let done {
                         ProgressLine(value: done).frame(height: 4)
@@ -425,15 +417,16 @@ struct HubTile: View {
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            // Up to two lines, never cut; tiles in a row stretch to one height.
+            // One line at normal sizes, so every tile keeps one height; a long name shrinks a little
+            // before it would ever be cut. Full names wrap at the largest sizes.
             Text(hub.title)
                 .font(.vz(.body, .semibold))
-                .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.72)
             Spacer(minLength: 0)
         }
         .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 68, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Theme.corner))
         .contentShape(RoundedRectangle(cornerRadius: Theme.corner))
     }
@@ -767,7 +760,8 @@ private struct BoxCard: View {
                     .multilineTextAlignment(circle ? .center : .leading)
             }
             if !box.subtitle.isEmpty {
-                Text(box.subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                // The writer a step stronger than the voice line under it.
+                Text(box.subtitle).font(.vz(.caption, .medium)).foregroundStyle(.primary.opacity(0.75)).lineLimit(1)
             }
             if !circle && !banner {
                 VoiceLine(urlType: box.URLType, link: box.URL, reserveSpace: true)
@@ -809,8 +803,7 @@ private struct BoxRow: View {
 struct SoftBottomEdge: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {
-            // A hard edge: rows never show through the mini player as ghost text.
-            content.scrollEdgeEffectStyle(.hard, for: .bottom)
+            content.scrollEdgeEffectStyle(.soft, for: .bottom)
         } else {
             content
         }

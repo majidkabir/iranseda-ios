@@ -84,12 +84,15 @@ enum Theme {
 /// `tap()` is kept as a no-op so call sites read as intent without buzzing.
 enum Haptics {
     #if os(watchOS)
-    /// On the wrist a tap is felt: there is no other sign a button was pressed.
-    static func tap() { WKInterfaceDevice.current().play(.click) }
+    /// Ordinary taps stay silent on the wrist too, as system controls do; only transport clicks.
+    static func tap() {}
+    /// Play, pause and skip: a click you feel, since the screen may be out of sight.
+    static func transport() { WKInterfaceDevice.current().play(.click) }
     static func success() { WKInterfaceDevice.current().play(.success) }
     static func selection() { WKInterfaceDevice.current().play(.click) }
     #else
     static func tap() {}
+    static func transport() {}
     static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
     static func selection() { UISelectionFeedbackGenerator().selectionChanged() }
     #endif
@@ -474,16 +477,24 @@ struct ProgressLine: View {
 }
 
 
-/// "● زنده" with a gently pulsing dot.
+/// "● زنده" with a gently breathing dot (it never fades to nothing, also on black).
 struct LiveBadge: View {
     var compact = false
     /// White on red, for tinted backgrounds where red text would not stand out.
     var filled = false
+    @ScaledMetric(relativeTo: .caption) private var dot: CGFloat = 7
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: "circle.fill")
-                .font(.system(size: compact ? 7 : 8))
-                .pulsing()
+            Circle()
+                .frame(width: compact ? dot : dot * 1.15, height: compact ? dot : dot * 1.15)
+                .opacity(dim ? 0.45 : 1)
+                .onAppear {
+                    guard !reduceMotion else { return }
+                    withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { dim = true }
+                }
             Text("زنده")
         }
         .font(.vz(compact ? .caption : .subheadline, .bold))
