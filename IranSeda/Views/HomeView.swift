@@ -12,11 +12,14 @@ struct HomeView: View {
     @State private var hubs: [Hub]?
     @State private var channels: [Channel]?
     @State private var failed = false
+    @Environment(\.dynamicTypeSize) private var homeTypeSize
 
     var body: some View {
         // Only things you can go on with: books and episodes you started and did not finish.
         let resumable = library.recents.filter { item in
-            item.kind != .channel && (Player.progress(for: item) ?? 0) < 0.99
+            // Started and not finished: something to go on with, not just something opened once.
+            let done = Player.progress(for: item) ?? 0
+            return item.kind != .channel && done < 0.99 && (Player.resumeIndex(for: item) != nil || done > 0.01)
         }
         let national = (channels ?? []).filter { $0.typeTitle == (channels?.first?.typeTitle ?? "") }
         ScrollView {
@@ -46,7 +49,20 @@ struct HomeView: View {
                 if !national.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         // "All" goes to the Radio tab rather than a second station list inside Home.
-                        SectionHeader(title: "رادیو زنده", more: "همه", action: { nav.tab = .radio }) { EmptyView() }
+                        SectionHeader(title: "رادیو زنده", more: "همه", action: { nav.tab = .radio }, hint: "به زبانهٔ رادیو می‌رود") { EmptyView() }
+                        if homeTypeSize.isAccessibilitySize {
+                            // Largest text: names in full, as rows (circles would cut them to "…").
+                            VStack(spacing: 0) {
+                                ForEach(Array(national.prefix(5).enumerated()), id: \.element.id) { i, channel in
+                                    if i > 0 { Divider() }
+                                    StationRow(channel: channel) { openChannel = channel.id }
+                                        .padding(.vertical, 6)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Theme.corner))
+                            .padding(.horizontal, Theme.gutter)
+                        } else {
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 16) {
                                 ForEach(national) { channel in
@@ -55,6 +71,7 @@ struct HomeView: View {
                             }
                             .padding(.horizontal, Theme.gutter)
                             .padding(.vertical, 2)
+                        }
                         }
                     }
                 }
@@ -77,6 +94,7 @@ struct HomeView: View {
             if let channel = channels?.first(where: { $0.id == id }) { ChannelView(channel: channel) }
         }
         .navigationTitle("خانه")
+        .modifier(SoftBottomEdge())
         .adaptiveLargeTitle()
     }
 
@@ -86,7 +104,7 @@ struct HomeView: View {
             async let config = try? API.get(InitConfig.self, API.initPath)
             async let radio = try? API.get(RadioList.self, API.radioPath)
             let (c, r) = await (config, radio)
-            if let c { hubs = c.Base.filter { $0.UrlType == "base" && !$0.tabs.isEmpty } }
+            if let c { hubs = c.Base.filter { $0.isCollection } }
             if let r { channels = r.channels }
             failed = c == nil && r == nil
         }
@@ -112,9 +130,17 @@ struct HubGrid: View {
         // One column at the largest text sizes, so tiles keep one height and names stay whole.
         let columns = typeSize.isAccessibilitySize ? [GridItem(.flexible())]
             : [GridItem(.adaptive(minimum: sizeClass == .regular ? 220 : 150), spacing: 12)]
-        LazyVGrid(columns: columns, spacing: 12) {
-            ForEach(hubs) { hub in
-                NavigationLink { HubView(hub: hub) } label: { HubTile(hub: hub) }
+        // On a phone, an odd last tile spans the row instead of sitting alone beside a gap.
+        let odd = sizeClass != .regular && !typeSize.isAccessibilitySize && hubs.count % 2 == 1
+        VStack(spacing: 12) {
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(odd ? Array(hubs.dropLast()) : hubs) { hub in
+                    NavigationLink { HubView(hub: hub) } label: { HubTile(hub: hub) }
+                        .buttonStyle(.plain)
+                }
+            }
+            if odd, let last = hubs.last {
+                NavigationLink { HubView(hub: last) } label: { HubTile(hub: last) }
                     .buttonStyle(.plain)
             }
         }
@@ -180,7 +206,8 @@ struct SavedCard: View {
                 .buttonStyle(.plain)
                 HStack(spacing: 2) {
                     if item.kind != .home {
-                        AsyncButton { try await play(on: on) } label: {
+                        // Only a sign: the picture under it is the one play target.
+                        Group {
                             Image(systemName: on && player.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.vz(.caption, .bold))
                                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -189,9 +216,8 @@ struct SavedCard: View {
                                 .frame(width: 30, height: 30)
                                 .background(.white, in: Circle())
                                 .frame(width: 44, height: 44)
-                                .contentShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .allowsHitTesting(false)
                     }
                     if let done {
                         ProgressLine(value: done).frame(height: 4)
@@ -228,11 +254,11 @@ struct SavedCard: View {
         // VoiceOver: one element; the default action plays, the page and removal are named actions.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title)
-        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : caption)
+        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "مکث‌شده") : caption)
         .accessibilityHint(item.kind == .home ? "صفحه را باز می‌کند" : (on && player.isPlaying ? "مکث می‌کند" : "پخش را از همان‌جا ادامه می‌دهد"))
         .accessibilityAddTraits(item.kind == .home ? .isButton : [.isButton, .startsMediaSession])
         .accessibilityAction {
-            if item.kind == .home { openPage() } else { Task { try? await play(on: on) } }
+            if item.kind == .home { openPage() } else { runPlayback { try await play(on: on) } }
         }
         .accessibilityAction(named: Self.pageLabel(item.kind), openPage)
         .accessibilityAction(named: "حذف از ادامهٔ شنیدن") { library.removeRecent(item) }
@@ -251,9 +277,12 @@ struct SavedCard: View {
     }
 
     private var caption: String {
-        if let index = Player.resumeIndex(for: item) { return "ادامه از بخش " + Format.fa(index + 1) }
-        if let done = Player.progress(for: item) { return Format.fa(Int(done * 100)) + "٪ شنیده‌شده" }
-        return item.subtitle
+        // One format on every card (the shelf title already says "continue"): part, then how much is heard.
+        let heard = Player.progress(for: item).flatMap { $0 > 0.01 ? Format.percent($0) + " شنیده‌شده" : nil }
+        if let index = Player.resumeIndex(for: item), index > 0 {
+            return ["بخش " + Format.fa(index + 1), heard].compactMap { $0 }.joined(separator: "، ")
+        }
+        return heard ?? item.subtitle
     }
 }
 
@@ -284,23 +313,16 @@ private struct StationBubble: View {
                     .overlay(alignment: .bottomLeading) {
                         // A play badge on every station says "tap plays"; it turns into the waveform when on.
                         // Same corner as the continue cards' play disc.
-                        if !on {
-                            Image(systemName: "play.fill")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 22, height: 22)
-                                .background(Theme.accentFill, in: Circle())
-                                .overlay(Circle().strokeBorder(Color(.systemGroupedBackground), lineWidth: 2))
-                                .offset(x: 4, y: -4)
-                        } else {
-                            Image(systemName: player.isPlaying ? "waveform" : "play.fill")
-                                .font(.vz(.caption2, .bold))
-                                .waving(player.isPlaying)
-                                .foregroundStyle(.white)
-                                .frame(width: 26, height: 26)
-                                .background(Theme.accentFill, in: Circle())
-                                .overlay(Circle().strokeBorder(Color(.systemGroupedBackground), lineWidth: 2))
-                        }
+                        // One badge that changes in place: play when off, a moving waveform when on air.
+                        Image(systemName: on && player.isPlaying ? "waveform" : "play.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .waving(on && player.isPlaying)
+                            .foregroundStyle(.white)
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 26, height: 26)
+                            .background(Theme.accentFill, in: Circle())
+                            .overlay(Circle().strokeBorder(Color(.systemGroupedBackground), lineWidth: 2))
+                            .offset(x: 4, y: -4)
                     }
             }
             .buttonStyle(.plain)
@@ -327,7 +349,7 @@ private struct StationBubble: View {
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction {
-            Task { if on { player.toggle() } else { try? await Playback.playLive(channel) } }
+            runPlayback { if on { player.toggle() } else { try await Playback.playLive(channel) } }
         }
         .accessibilityLabel(channel.title)
         .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : Format.dropLiveTag(channel.name))
@@ -387,6 +409,8 @@ struct KhatamStar: Shape {
 
 struct HubTile: View {
     let hub: Hub
+    /// Room for a two-line name at the current text size.
+    @ScaledMetric(relativeTo: .body) private var tileHeight: CGFloat = 80
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -400,19 +424,19 @@ struct HubTile: View {
                     .background(Theme.gradient(for: hub.title, symbol: symbol), in: RoundedRectangle(cornerRadius: 12))
             } else {
                 // Collections the app has no symbol for (station sites and the like) show the service's own logo.
-                Artwork(link: hub.LogoImage, title: hub.title, symbol: hub.title.contains("رادیو") ? "dot.radiowaves.left.and.right" : "rectangle.stack.fill", fit: true)
+                Artwork(link: hub.LogoImage, title: hub.title, symbol: hub.title.contains("رادیو") ? "dot.radiowaves.left.and.right" : "square.stack.3d.up.fill", fit: true)
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            // One line at normal sizes, so every tile in a row keeps one height.
+            // Up to two lines, never shrunk or cut; every tile has the two-line height, so rows match.
             Text(hub.title)
                 .font(.vz(.body, .semibold))
-                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                .minimumScaleFactor(0.75)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: typeSize.isAccessibilitySize ? 68 : tileHeight, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Theme.corner))
         .contentShape(RoundedRectangle(cornerRadius: Theme.corner))
     }
@@ -449,10 +473,14 @@ struct HubView: View {
                 // whenever the tabs were wide enough to scroll.
                 FeedView(url: current.FeedAddress, header: tabs.count > 1 ? AnyView(tabRow(current: current)) : nil)
                     .id(current.id)
+                    .transition(.opacity)
             } else {
                 ContentUnavailableView("چیزی برای نمایش نیست", systemImage: "tray")
             }
         }
+        // A soft crossfade between tabs, and a selection tick.
+        .animation(.easeInOut(duration: 0.2), value: selected)
+        .sensoryFeedback(.selection, trigger: selected)
         .navigationTitle(hub.title)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -463,8 +491,10 @@ struct HubView: View {
     }
 
     private func tabRow(current: HubTab) -> some View {
+        // The row is rebuilt with each tab's feed: it opens scrolled to the chosen tab, so the pill stays in sight.
+        ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 8) {
+            HStack(spacing: 8) {
                 ForEach(tabs) { tab in
                     let on = tab.id == current.id
                     Button {
@@ -482,9 +512,12 @@ struct HubView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityValue(on ? "انتخاب‌شده" : "")
+                    .id(tab.id)
                 }
             }
             .padding(.horizontal, Theme.gutter)
+        }
+        .onAppear { proxy.scrollTo(current.id, anchor: .center) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(hub.title)
@@ -586,6 +619,9 @@ private struct FeedContent: View {
             .padding(.vertical, 12)
             .readableFrame(960)
         }
+        // The same grouped grey as Home and the other pages.
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .modifier(SoftBottomEdge())
         .swipeHost()
         .task(id: containers.count) { await preloadBanners() }
     }
@@ -700,7 +736,7 @@ private struct BoxLink<Label: View>: View {
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
-        .disabled(box.URL.isEmpty)
+        .inactive(box.URL.isEmpty)
         // Favourite from any list, on every iOS version (swipe works in lists only).
         .contextMenu {
             if let saved = box.saved {
@@ -725,7 +761,7 @@ private struct BoxCard: View {
         let size: CGFloat = banner ? 288 : min((circle ? 96 : 132) * scale, circle ? 160 : 220)
         VStack(alignment: circle ? .center : .leading, spacing: 6) {
             // The title is printed under the card, so the placeholder art does not repeat it.
-            Artwork(link: box.image, title: "", symbol: circle ? "person.fill" : (box.URLType == "9" ? "headphones" : "rectangle.stack.fill"))
+            Artwork(link: box.image, title: "", symbol: circle ? "person.fill" : (box.URLType == "9" ? "headphones" : "square.stack.3d.up.fill"))
                 .frame(width: size, height: banner ? 150 : size)
                 .clipShape(circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: Theme.corner)))
             if !box.title.isEmpty {
@@ -735,7 +771,8 @@ private struct BoxCard: View {
                     .multilineTextAlignment(circle ? .center : .leading)
             }
             if !box.subtitle.isEmpty {
-                Text(box.subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                // The writer a step stronger than the voice line under it.
+                Text(box.subtitle).font(.vz(.caption, .medium)).foregroundStyle(.primary.opacity(0.75)).lineLimit(1)
             }
             if !circle && !banner {
                 VoiceLine(urlType: box.URLType, link: box.URL, reserveSpace: true)

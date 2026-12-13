@@ -58,12 +58,19 @@ extension Font {
         return .custom(face(w ?? .regular), size: size, relativeTo: style)
     }
 
+    #if !os(iOS)
+    /// watchOS has no Bold Text query outside a view: the root view sets this from the environment.
+    nonisolated(unsafe) static var boldText = false
+    #endif
+
     /// The Vazirmatn face for a weight, one step heavier when the system's Bold Text is on.
-    private static func face(_ weight: Font.Weight) -> String {
+    static func face(_ weight: Font.Weight) -> String {
         let order: [Font.Weight] = [.regular, .medium, .semibold, .bold, .heavy]
         var i = order.firstIndex(of: weight) ?? (weight == .black ? 4 : 0)
         #if os(iOS)
         if UIAccessibility.isBoldTextEnabled { i = min(i + 1, order.count - 1) }
+        #else
+        if boldText { i = min(i + 1, order.count - 1) }
         #endif
         return ["Vazirmatn-Regular", "Vazirmatn-Medium", "Vazirmatn-SemiBold", "Vazirmatn-Bold", "Vazirmatn-ExtraBold"][i]
     }

@@ -376,6 +376,21 @@ enum Format {
         return m == 0 ? fa(h) + " ساعت" : fa(h) + " ساعت و " + fa(m) + " دقیقه"
     }
 
+    /// "قسمت ۱: فانوس دریایی" → ("قسمت ۱", "فانوس دریایی"), so titles are not broken at the colon.
+    /// A title with no short lead before a colon is left whole.
+    static func splitTitle(_ title: String) -> (number: String?, name: String) {
+        guard let colon = title.range(of: ": ") ?? title.range(of: ":") else { return (nil, title) }
+        let lead = title[..<colon.lowerBound].trimmingCharacters(in: .whitespaces)
+        let rest = title[colon.upperBound...].trimmingCharacters(in: .whitespaces)
+        guard !lead.isEmpty, !rest.isEmpty, lead.count <= 14 else { return (nil, title) }
+        return (lead, rest)
+    }
+
+    /// "۴۲٪", drawn the same way everywhere (isolated, so the sign never changes sides).
+    static func percent(_ fraction: Double) -> String {
+        "\u{2066}" + fa(Int((fraction * 100).rounded())) + "٪\u{2069}"
+    }
+
     /// A length as VoiceOver should say it: "۳۰ دقیقه و ۳۶ ثانیه".
     static func spoken(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "" }
@@ -409,11 +424,11 @@ enum Format {
               let m = persianMonths.firstIndex(where: { month.contains($0) }) else { return nil }
         var calendar = Calendar(identifier: .persian)
         calendar.timeZone = TimeZone(identifier: "Asia/Tehran") ?? .current
-        guard let date = calendar.date(from: DateComponents(year: y, month: m + 1, day: d)) else { return nil }
+        // Noon, and read back in the same zone: a listener west of Tehran must not get the day before.
+        guard let date = calendar.date(from: DateComponents(year: y, month: m + 1, day: d, hour: 12)) else { return nil }
         let f = DateFormatter()
-        // Latin digits in, Persian digits out (an Arabic-region device would otherwise give ٢٢:٠٠).
-        f.locale = Locale(identifier: "en_US_POSIX")
         f.calendar = calendar
+        f.timeZone = calendar.timeZone
         f.locale = Locale(identifier: "fa_IR")
         f.dateFormat = "EEEE"
         return f.string(from: date)

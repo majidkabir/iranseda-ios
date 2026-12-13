@@ -20,6 +20,7 @@ enum Demo {
         else if l.contains("details") { json = detailJSON }
         else if l.contains("serialhome") || l.contains("programhome") { json = homeJSON }
         else if l.hasSuffix("/radio/") { json = radioJSON }
+        else if l.contains("serialepisodes") { json = serialEpisodesJSON }
         else { json = feedJSON }
         return Data(json.utf8)
     }
@@ -97,6 +98,13 @@ enum Demo {
         return "{\"ItemID\":\"\(id)\",\"image\":\"\",\"URL\":\"\(url)\",\"URLType\":\"\(type)\",\"title\":\"\(title)\",\"duration\":\"\(duration)\",\"tags\":[{\"tagname\":\"\",\"tagvalue\":\"\(by)\"}]}"
     }
 
+    /// The series' own episodes (so the demo series does not show a book that is playing).
+    private static var serialEpisodesJSON: String {
+        let rows = [box(41, "قسمت ۱: فانوس دریایی", "۲۴ دقیقه"), box(42, "قسمت ۲: کشتی گمشده", "۲۲ دقیقه"),
+                    box(43, "قسمت ۳: صدای موج", "۲۵ دقیقه"), box(44, "قسمت ۴: جشن ماهیگیران", "۲۳ دقیقه")]
+        return "{\"PageTitle\":\"قسمت‌ها\",\"Containers\":[{\"Title\":\"قسمت‌ها\",\"isHorizontal\":\"0\",\"boxes\":[" + rows.joined(separator: ",") + "]}]}"
+    }
+
     private static var feedJSON: String {
         let shelf1 = [box(1, "نام من سرخ", "اورهان پاموک"), box(2, "جنگ دنیاها", "اچ. جی. ولز"), box(3, "مرد آسمانی", "نمایشی"),
                       box(4, "قطرهٔ جوهر", "روایی"), box(5, "راه بی‌انتها", "روایی"), box(6, "آب‌های سنگی", "نمایشی")]
@@ -145,8 +153,10 @@ enum Demo {
     """
 
     private static var scheduleJSON: String {
-        let rows = [("1794700800000", "بخش شبانگاهی", "live"), ("1794708000000", "بخش سحرگاهی", ""), ("1794715200000", "بخش صبحگاهی", ""),
-                    ("1794729600000", "بخش نیمروزی", ""), ("1794744000000", "بخش عصرگاهی", ""), ("1794758400000", "بخش شامگاهی", "")]
+        // Built around the current hour, so the live programme is always on air with one after it.
+        let base = (Int(Date().timeIntervalSince1970) / 3600 - 1) * 3600
+        let names = ["بخش شبانگاهی", "بخش سحرگاهی", "بخش صبحگاهی", "بخش نیمروزی", "بخش عصرگاهی", "بخش شامگاهی"]
+        let rows = names.enumerated().map { (String((base + $0.offset * 7200) * 1000), $0.element, $0.offset == 0 ? "live" : "") }
         let records = rows.map { "{\"epgid\":\"\($0.0)\",\"programname\":\"\($0.1)\",\"programdesc1\":\"خبر، موسیقی و ترافیک\",\"start\":\($0.0),\"status\":\"\($0.2)\",\"image\":\"\",\"epgDesc\":\"/radio/playbyepgid/?e=\($0.0)\"}" }
         return "{\"EPGRecords\":[\(records.joined(separator: ","))]}"
     }

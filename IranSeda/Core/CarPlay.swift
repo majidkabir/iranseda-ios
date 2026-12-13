@@ -1,4 +1,5 @@
 import CarPlay
+import Combine
 import UIKit
 
 /// CarPlay audio app: favourites, stations and recently played, plus the system Now Playing screen.
@@ -7,6 +8,12 @@ import UIKit
 /// added to the app; see docs/CARPLAY.md. Until then this code is never called.
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     private var interfaceController: CPInterfaceController?
+    private var favoritesTemplate: CPListTemplate?
+    private var recentsTemplate: CPListTemplate?
+    private var libraryWatch: Any?
+    private var playerWatch: Any?
+    private var stationsTemplate: CPListTemplate?
+    private var channels: [Channel] = []
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
                                   didConnect interfaceController: CPInterfaceController) {
@@ -32,36 +39,68 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
         let tabs = CPTabBarTemplate(templates: [favorites, stations, recents])
         _ = try? await interfaceController?.setRootTemplate(tabs, animated: false)
+        favoritesTemplate = favorites
+        recentsTemplate = recents
+        // Favourites and history stay current while the car is connected.
+        libraryWatch = Library.shared.objectWillChange.sink { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+        // The playing mark follows the player (a station changed from the wheel, a book finished).
+        playerWatch = Player.shared.$source.combineLatest(Player.shared.$isPlaying).dropFirst().sink { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+        stationsTemplate = stations
 
         if let list = try? await API.get(RadioList.self, API.radioPath) {
-            let items = list.channels.prefix(CPListTemplate.maximumItemCount).map { channel in
-                item(title: channel.title, detail: channel.name) { try await Playback.playLive(channel) }
-            }
-            stations.updateSections([CPListSection(items: Array(items))])
+            channels = list.channels
+            refresh()
         } else {
             stations.emptyViewTitleVariants = ["فهرست شبکه‌ها بار نشد"]
         }
     }
 
     @MainActor
+    private func refresh() {
+        favoritesTemplate?.updateSections([savedSection(Library.shared.favorites)])
+        recentsTemplate?.updateSections([savedSection(Library.shared.recents)])
+        guard !channels.isEmpty else { return }
+        let items = channels.prefix(CPListTemplate.maximumItemCount).map { channel in
+            item(title: channel.title, detail: Format.dropLiveTag(channel.name), image: channel.logo,
+                 symbol: "dot.radiowaves.left.and.right", isOn: Player.shared.isOn(channel: channel.id)) { try await Playback.playLive(channel) }
+        }
+        stationsTemplate?.updateSections([CPListSection(items: Array(items))])
+    }
+
+    @MainActor
     private func savedSection(_ saved: [SavedItem]) -> CPListSection {
         let items = saved.prefix(CPListTemplate.maximumItemCount).map { entry in
-            item(title: entry.title, detail: entry.subtitle) { try await Playback.play(saved: entry) }
+            item(title: entry.title, detail: entry.subtitle, image: entry.image, symbol: entry.artSymbol,
+                 isOn: Player.shared.isOn(entry)) { try await Playback.play(saved: entry) }
         }
         return CPListSection(items: Array(items))
     }
 
     /// A row that starts playback and then shows the Now Playing screen.
     @MainActor
-    private func item(title: String, detail: String, play: @escaping () async throws -> Void) -> CPListItem {
-        let row = CPListItem(text: title, detailText: detail.isEmpty ? nil : detail)
+    private func item(title: String, detail: String, image: String, symbol: String, isOn: Bool,
+                      play: @escaping () async throws -> Void) -> CPListItem {
+        // The cover when the app has it at hand, else the kind's symbol; and the system's playing mark.
+        let picture = API.resolve(image).flatMap(ImageStore.cached) ?? UIImage(systemName: symbol)
+        let row = CPListItem(text: title, detailText: detail.isEmpty ? nil : detail, image: picture)
+        row.isPlaying = isOn
+        row.playingIndicatorLocation = .trailing
         row.handler = { [weak self] _, completion in
             Task { @MainActor in
                 do {
                     try await play()
                     _ = try? await self?.interfaceController?.pushTemplate(CPNowPlayingTemplate.shared, animated: true)
                 } catch {
-                    // Leave the list as it is; the row simply stops spinning.
+                    // Say so, in Persian, rather than leaving a row that silently stopped spinning.
+                    let alert = CPAlertTemplate(titleVariants: ["پخش نشد"], actions: [
+                        CPAlertAction(title: "باشه", style: .cancel) { [weak self] _ in
+                            Task { @MainActor in _ = try? await self?.interfaceController?.dismissTemplate(animated: true) }
+                        }])
+                    _ = try? await self?.interfaceController?.presentTemplate(alert, animated: true)
                 }
                 completion()
             }

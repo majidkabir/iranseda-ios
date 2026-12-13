@@ -3,25 +3,64 @@ import SwiftUI
 
 enum Typography {
     /// Navigation bar titles in Vazirmatn, scaled with the user's text size.
+    /// Runs at launch and again when Bold Text changes: each face steps up one weight with it.
     static func apply() {
-        if let large = UIFont(name: "Vazirmatn-Black", size: 34) {
+        func font(_ weight: Font.Weight, _ size: CGFloat) -> UIFont? { UIFont(name: Font.face(weight), size: size) }
+        if let large = font(.heavy, 34) {
             UINavigationBar.appearance().largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: large)]
         }
-        if let inline = UIFont(name: "Vazirmatn-Bold", size: 17) {
+        if let inline = font(.bold, 17) {
             UINavigationBar.appearance().titleTextAttributes = [.font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: inline)]
         }
         // System controls that draw their own text: segmented pickers, tab bar, search field.
-        if let normal = UIFont(name: "Vazirmatn-Medium", size: 14), let selected = UIFont(name: "Vazirmatn-SemiBold", size: 14) {
+        if let normal = font(.medium, 14), let selected = font(.semibold, 14) {
             let metrics = UIFontMetrics(forTextStyle: .subheadline)
             UISegmentedControl.appearance().setTitleTextAttributes([.font: metrics.scaledFont(for: normal)], for: .normal)
             UISegmentedControl.appearance().setTitleTextAttributes([.font: metrics.scaledFont(for: selected)], for: .selected)
         }
-        if let tab = UIFont(name: "Vazirmatn-SemiBold", size: 11) {
+        // 12 pt: the app's smallest size for Persian, so tab names are not cramped.
+        if let tab = font(.semibold, 12) {
             UITabBarItem.appearance().setTitleTextAttributes([.font: tab], for: .normal)
             UITabBarItem.appearance().setTitleTextAttributes([.font: tab], for: .selected)
         }
-        if let field = UIFont(name: "Vazirmatn-Regular", size: 17) {
+        if let field = font(.regular, 17) {
             UISearchTextField.appearance().font = UIFontMetrics(forTextStyle: .body).scaledFont(for: field)
+        }
+    }
+}
+
+/// A list section title at 4.5:1 or better (the system's grey header is about 3.9:1 in light mode).
+struct ListHeader: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.vz(.subheadline, .medium))
+            .foregroundStyle(Theme.secondaryText)
+            .textCase(nil)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A list footer at 4.5:1, in the app's face.
+struct FooterText: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(.vz(.footnote)).foregroundStyle(Theme.secondaryText)
+    }
+}
+
+/// Segments at normal text sizes; a menu showing the current choice at the largest sizes, where
+/// segment labels could only be cut off.
+struct SegmentedOrMenu: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    func body(content: Content) -> some View {
+        if typeSize.isAccessibilitySize {
+            content.pickerStyle(.menu)
+                .font(.vz(.body, .semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            content.pickerStyle(.segmented)
         }
     }
 }
@@ -73,7 +112,7 @@ struct NoResults: View {
 extension View {
     /// Swipe to delete with a Persian label.
     func deleteSwipe(_ action: @escaping () -> Void) -> some View {
-        swipeActions(edge: .trailing, allowsFullSwipe: true) {
+        swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive, action: action) { Label("حذف", systemImage: "trash") }
         }
     }
@@ -85,6 +124,8 @@ struct SectionHeader<Destination: View>: View {
     var more: String = ""
     /// When set, "more" runs this (for example, switching tabs) instead of pushing `destination`.
     var action: (() -> Void)? = nil
+    /// Says where "more" goes when it is not an ordinary push (for example, another tab).
+    var hint: String = ""
     @ViewBuilder var destination: () -> Destination
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -101,6 +142,7 @@ struct SectionHeader<Destination: View>: View {
                     }
                 }
                 .accessibilityLabel(more + "، " + title)
+                .accessibilityHint(hint)
             }
         }
         .padding(.horizontal, Theme.gutter)
@@ -130,6 +172,8 @@ struct RoutePicker: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
         view.prioritizesVideoDevices = false
+        // The system's own label is English ("AirPlay").
+        view.accessibilityLabel = "خروجی صدا"
         view.tintColor = .label
         view.activeTintColor = UIColor(named: "AccentColor")
         return view
@@ -207,6 +251,7 @@ struct VoiceLine: View {
                         .font(.vz(.caption))
                         .foregroundStyle(Theme.secondaryText)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         // Full names for VoiceOver, not the shortened card line.
                         .accessibilityLabel(line)
                         .transition(.opacity)
@@ -229,8 +274,9 @@ struct VoiceLine: View {
         guard let colon = line.range(of: ": ") else { return line }
         let rest = String(line[colon.upperBound...])
         if rest.isEmpty { return "" }
-        // Several voices on a narrow card: "با صدای رضا جهانی و دیگران" (shrinks a little rather than cut).
-        if let and = rest.range(of: " و ") {
+        // Several voices on a narrow card: the first, "and others" (the full list is on the book's
+        // page and in the VoiceOver label). The line shrinks a little rather than cut a name.
+        if let and = rest.range(of: " و ") ?? rest.range(of: "، ") {
             return "با صدای " + String(rest[..<and.lowerBound]) + " و دیگران"
         }
         return "با صدای " + rest
@@ -245,16 +291,18 @@ private struct FavoriteSwipe: ViewModifier {
     func body(content: Content) -> some View {
         if let item = box.saved {
             let on = library.isFavorite(item)
-            content.swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            // No full swipe (a favourite should not vanish by accident); a light tap when it changes.
+            content.swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button {
                     Haptics.tap()
                     library.toggleFavorite(item)
                 } label: {
-                    Label(on ? "برداشتن" : "افزودن", systemImage: on ? "heart.slash" : "heart")
+                    Label(on ? "برداشتن" : "علاقه‌مندی", systemImage: on ? "heart.slash" : "heart")
                 }
                 .accessibilityLabel(on ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها")
                 .tint(on ? .gray : .red)
             }
+            .sensoryFeedback(.impact(weight: .light), trigger: on)
         } else {
             content
         }

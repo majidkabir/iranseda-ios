@@ -59,14 +59,24 @@ struct SavedDestination: View {
 struct PlaySavedButton: View {
     let item: SavedItem
     @EnvironmentObject private var nav: WatchNav
+    @EnvironmentObject private var player: Player
 
     var body: some View {
         AsyncButton {
             try await nav.play { try await Playback.play(saved: item) }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                ItemRow(image: item.image, title: item.title, subtitle: item.subtitle,
-                        symbol: item.kind == .channel ? "dot.radiowaves.left.and.right" : "headphones")
+                HStack(spacing: 6) {
+                    ItemRow(image: item.image, title: item.title, subtitle: item.subtitle,
+                            symbol: item.artSymbol)
+                    // A play cue: this row plays on tap, unlike rows that open a list.
+                    let on = player.isOn(item)
+                    Image(systemName: on ? "waveform" : "play.fill")
+                        .font(.system(size: on ? 15 : 13, weight: .bold))
+                        .waving(on && player.isPlaying)
+                        .foregroundStyle(Theme.accentText)
+                        .accessibilityHidden(true)
+                }
                 if let done = Player.progress(for: item), done > 0, done < 0.99 {
                     ProgressLine(value: done).frame(height: 3)
                 }
@@ -103,12 +113,12 @@ struct StationsScreen: View {
             let favorites = list.channels.filter { library.isFavorite(Self.saved($0)) }
             List {
                 if !favorites.isEmpty {
-                    Section("شبکه‌های من") {
+                    Section(header: WatchHeader(text: "شبکه‌های من")) {
                         ForEach(favorites) { channel in StationRow(channel: channel) { pageFor = channel.id } }
                     }
                 }
                 ForEach(grouped(list.channels), id: \.name) { group in
-                    Section(group.name) {
+                    Section(header: WatchHeader(text: group.name)) {
                         ForEach(group.channels) { channel in StationRow(channel: channel) { pageFor = channel.id } }
                     }
                 }
@@ -118,6 +128,7 @@ struct StationsScreen: View {
             }
         }
         .navigationTitle("رادیو")
+        .nowPlayingButton()
     }
 
     static func saved(_ channel: Channel) -> SavedItem {
@@ -136,7 +147,7 @@ struct StationsScreen: View {
 }
 
 /// Tap plays the station live; swipe for its page or to keep it as a favourite.
-private struct StationRow: View {
+struct StationRow: View {
     let channel: Channel
     let openPage: () -> Void
     @EnvironmentObject private var player: Player
@@ -150,14 +161,14 @@ private struct StationRow: View {
             if on { nav.showPlayer = true } else { try await nav.play { try await Playback.playLive(channel) } }
         } label: {
             HStack(spacing: 6) {
-                ItemRow(image: channel.logo, title: channel.title, subtitle: channel.name,
+                ItemRow(image: channel.logo, title: channel.title, subtitle: Format.dropLiveTag(channel.name),
                         symbol: "dot.radiowaves.left.and.right", round: true)
-                if on {
-                    Image(systemName: "waveform")
-                        .waving(player.isPlaying)
-                        .foregroundStyle(Color.accentColor)
-                        .accessibilityLabel("در حال پخش")
-                }
+                // A play cue says "tap plays"; it becomes the waveform once on air.
+                Image(systemName: on ? "waveform" : "play.fill")
+                    .font(.system(size: on ? 15 : 13, weight: .bold))
+                    .waving(on && player.isPlaying)
+                    .foregroundStyle(Theme.accentText)
+                    .accessibilityLabel(on ? "در حال پخش" : "")
             }
         }
         .swipeActions(edge: .trailing) {
@@ -167,7 +178,7 @@ private struct StationRow: View {
                 Haptics.tap()
                 library.toggleFavorite(saved)
             } label: {
-                Label(library.isFavorite(saved) ? "برداشتن" : "افزودن", systemImage: library.isFavorite(saved) ? "heart.slash" : "heart")
+                Label(library.isFavorite(saved) ? "برداشتن" : "علاقه‌مندی", systemImage: library.isFavorite(saved) ? "heart.slash" : "heart")
             }
             .tint(.red)
             .accessibilityLabel(library.isFavorite(saved) ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها")
@@ -195,6 +206,7 @@ struct ChannelLoader: View {
 struct ChannelScreen: View {
     let channel: Channel
     @EnvironmentObject private var nav: WatchNav
+    @EnvironmentObject private var player: Player
 
     var body: some View {
         let tabs = channel.tabs.filter { !$0.feedAddress.isEmpty }
@@ -212,10 +224,12 @@ struct ChannelScreen: View {
                     }
                     .padding(.vertical, 4)
                     .frame(minHeight: 44)
+                    // Already on air: open the player instead of reconnecting the stream.
+                    let on = player.isOn(channel: channel.id)
                     AsyncButton {
-                        try await nav.play { try await Playback.playLive(channel) }
+                        if on { nav.showPlayer = true } else { try await nav.play { try await Playback.playLive(channel) } }
                     } label: {
-                        Label("پخش زنده", systemImage: "play.fill").font(.vz(.headline))
+                        Label(on ? "در حال پخش" : "پخش زنده", systemImage: on ? "waveform" : "play.fill").font(.vz(.headline))
                     }
                     .listItemTint(Theme.accentFill)
                 }
@@ -272,7 +286,7 @@ struct ScheduleScreen: View {
                                 Text(record.programname).font(.vz(.footnote, live ? .semibold : .regular)).lineLimit(2)
                             }
                         }
-                        .disabled(record.epgDesc.isEmpty)
+                        .inactive(record.epgDesc.isEmpty)
                     }
                 }
             }
@@ -297,7 +311,7 @@ struct ProgramsScreen: View {
                         } label: {
                             ItemRow(image: program.imageUrl, title: program.title, symbol: "mic.fill")
                         }
-                        .disabled(program.programHome.isEmpty)
+                        .inactive(program.programHome.isEmpty)
                     }
                 }
             }
@@ -355,7 +369,7 @@ private struct ArchivePartScreen: View {
                         ItemRow(image: program.progCoverUrl, title: program.progName,
                                 subtitle: Format.fa(program.progStart), symbol: "mic.fill")
                     }
-                    .disabled(program.PlayUrl.isEmpty)
+                    .inactive(program.PlayUrl.isEmpty)
                 }
             }
         }
@@ -369,48 +383,36 @@ struct HubsScreen: View {
     var body: some View {
         Loader(load: { try await API.get(InitConfig.self, API.initPath) }) { config in
             List {
-                ForEach(config.Base.filter { $0.UrlType == "base" && !$0.tabs.isEmpty }) { hub in
+                ForEach(config.Base.filter { $0.isCollection }) { hub in
                     NavigationLink { HubScreen(hub: hub) } label: { HubRow(hub: hub) }
                 }
             }
         }
         .navigationTitle("مجموعه‌ها")
+        .nowPlayingButton()
+        .nowPlayingButton()
     }
 }
 
 private struct HubRow: View {
     let hub: Hub
 
-    private var symbol: String? {
-        switch hub.Id {
-        case "1021": return "book.fill"
-        case "1027": return "mic.fill"
-        case "1023": return "music.note"
-        case "1026": return "teddybear.fill"
-        case "1022": return "book.closed.fill"
-        case "1024": return "person.wave.2.fill"
-        case "1025": return "moon.stars.fill"
-        case "1029": return "clock.arrow.circlepath"
-        default: return nil
-        }
-    }
-
     var body: some View {
-        if let symbol {
+        // The same symbol and colour as the iPhone's tile for this collection.
+        if let symbol = hub.symbol {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
                     .accessibilityHidden(true)
-                .accessibilityHidden(true)
                     .font(.vz(.body, .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
-                    .background(Theme.gradient(for: hub.title), in: RoundedRectangle(cornerRadius: 8))
+                    .background(Theme.gradient(for: hub.title, symbol: symbol), in: RoundedRectangle(cornerRadius: 8))
                 Text(hub.title).font(.vz(.footnote, .medium)).lineLimit(2)
                 Spacer(minLength: 0)
             }
             .padding(.vertical, 2)
         } else {
-            ItemRow(image: hub.LogoImage, title: hub.title, symbol: "rectangle.stack.fill")
+            ItemRow(image: hub.LogoImage, title: hub.title, symbol: "square.stack.3d.up.fill")
         }
     }
 }
@@ -456,10 +458,13 @@ struct HubScreen: View {
 extension HubScreen {
     /// A symbol for a collection's tab, by its name.
     static func tabSymbol(_ title: String) -> String {
-        if title.contains("خانه") { return "star.fill" }
+        if title.contains("خانه") { return "star" }
         if title.contains("تازه") || title.contains("جدید") { return "sparkles" }
-        if title.contains("پربازدید") || title.contains("محبوب") || title.contains("برتر") { return "chart.bar.fill" }
-        if title.contains("دسته") { return "square.grid.2x2.fill" }
+        if title.contains("پربازدید") || title.contains("محبوب") || title.contains("برتر") { return "chart.bar" }
+        if title.contains("دسته") { return "square.grid.2x2" }
+        if title.contains("شنیدنی") { return "headphones" }
+        if title.contains("نمایش") { return "theatermasks" }
+        if title.contains("پادکست") { return "mic" }
         return "list.bullet"
     }
 }
@@ -509,7 +514,7 @@ private struct FeedList: View {
                                 ItemRow(image: box.image, title: box.title, subtitle: box.subtitle,
                                         round: container.isCircle == "1")
                             }
-                            .disabled(box.URL.isEmpty)
+                            .inactive(box.URL.isEmpty)
                         }
                         if !container.MoreLink.isEmpty {
                             NavigationLink {
@@ -578,7 +583,8 @@ struct DetailScreen: View {
             List {
                 Section {
                     Artwork(link: detail.cover, title: "", symbol: "headphones")
-                        .frame(width: 72, height: 72)
+                        // Small enough that the play button is on the first screen.
+                        .frame(width: 56, height: 56)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
@@ -593,17 +599,20 @@ struct DetailScreen: View {
                     // Play straight under the title.
                     let resumeAt = Player.resumeIndex(for: saved).flatMap { detail.items.indices.contains($0) ? $0 : nil }
                     let finished = (Player.progress(for: saved) ?? 0) >= 0.99
+                    // Already playing this book: open the player instead of loading it again.
+                    let on = player.isOn(saved)
                     Button {
-                        Haptics.tap()
+                        if on { nav.showPlayer = true; return }
                         let start = detail.items.count > 1 && detail.items[0].name.contains("نمونه") ? 1 : 0
                         player.play(detail, at: finished ? start : (resumeAt ?? start), source: saved)
                         nav.showPlayer = true
                     } label: {
-                        Label(resumeAt != nil && !finished ? "ادامه" : "پخش", systemImage: "play.fill")
+                        Label(on ? "در حال پخش" : (resumeAt != nil && !finished ? "ادامه" : "پخش"),
+                              systemImage: on ? "waveform" : "play.fill")
                             .font(.vz(.headline))
                     }
                     .listItemTint(Theme.accentFill)
-                    .disabled(detail.items.isEmpty)
+                    .inactive(detail.items.isEmpty)
 
                     ForEach(detail.creditPairs, id: \.self) { credit in
                         (Text(credit.role + ": ").foregroundStyle(.secondary) + Text(credit.names))
@@ -632,7 +641,7 @@ struct DetailScreen: View {
                 }
 
                 if !detail.related.isEmpty {
-                    Section("مرتبط") {
+                    Section(header: WatchHeader(text: "مرتبط")) {
                         ForEach(Array(detail.related.enumerated()), id: \.offset) { _, item in
                             NavigationLink {
                                 WatchLink(urlType: item.urlType.isEmpty ? "9" : item.urlType, url: item.URL, title: item.title)
@@ -645,6 +654,7 @@ struct DetailScreen: View {
             }
             // No bar title: the name is right under the cover, whole.
             .navigationTitle("")
+            .nowPlayingButton()
             // The book's colour behind the page, as system apps tint their detail screens.
             .containerBackground(Theme.tint(for: detail.displayTitle, symbol: "headphones").gradient, for: .navigation)
         }
@@ -738,7 +748,7 @@ struct SeriesScreen: View {
             List {
                 Section {
                     VStack(spacing: 6) {
-                        Artwork(link: info.imageurl, title: name, symbol: "rectangle.stack.fill")
+                        Artwork(link: info.imageurl, title: name, symbol: "square.stack.3d.up.fill")
                             .frame(width: 84, height: 84)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                         Text(name).font(.vz(.headline)).multilineTextAlignment(.center)
@@ -749,6 +759,10 @@ struct SeriesScreen: View {
                     }
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
+                    // The series' one main action, as on iPhone: go on with a started episode, else the newest.
+                    if let episodes = tabs.first(where: { $0.type == "1" }) ?? tabs.first(where: { $0.type == "6" }) {
+                        WatchSeriesPlay(tab: episodes, seriesName: name)
+                    }
                 }
                 Section {
                     ForEach(tabs) { tab in
@@ -766,6 +780,7 @@ struct SeriesScreen: View {
                 }
             }
             .navigationTitle("")
+            .nowPlayingButton()
         }
     }
 }
@@ -789,7 +804,7 @@ private struct OnAirScreen: View {
                     Label("پخش زنده", systemImage: "play.fill")
                 }
                 .listItemTint(Theme.accentFill)
-                .disabled(info.PlayURL.isEmpty)
+                .inactive(info.PlayURL.isEmpty)
             }
         }
         .watchTitle(title)
@@ -832,6 +847,7 @@ struct EpisodesScreen: View {
 struct SearchScreen: View {
     @StateObject private var model = SearchModel()
     @State private var query: String
+    @State private var stationPage: String?
 
     init(initialQuery: String = "") {
         _query = State(initialValue: initialQuery)
@@ -842,10 +858,19 @@ struct SearchScreen: View {
         let stations = model.matchingChannels(trimmed)
         let found = model.hubs.filter { !$0.boxes.isEmpty }
         List {
-            TextField("کتاب، راوی، شبکه…", text: $query)
-                .multilineTextAlignment(.trailing)
-                .environment(\.layoutDirection, .leftToRight)
-                .submitLabel(.search)
+            // The query in the app's own Persian face, right to left, with the magnifier on the
+            // reading side; tapping it opens the system's dictation and Scribble input.
+            TextFieldLink(prompt: Text("کتاب، راوی، شبکه")) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Text(query.isEmpty ? "جست‌وجو" : query)
+                        .font(.vz(.body))
+                        .foregroundStyle(query.isEmpty ? .secondary : .primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            } onSubmit: { query = $0 }
+            .accessibilityLabel(query.isEmpty ? "جست‌وجو" : "جست‌وجو: " + query)
             if trimmed.count < 2 {
                 Text("نام کتاب، راوی، برنامه یا شبکه را بگویید یا بنویسید.")
                     .font(.vz(.footnote))
@@ -853,17 +878,13 @@ struct SearchScreen: View {
                     .listRowBackground(Color.clear)
             }
             if !stations.isEmpty {
-                Section("شبکه‌ها") {
-                    ForEach(stations) { channel in
-                        NavigationLink { ChannelScreen(channel: channel) } label: {
-                            ItemRow(image: channel.logo, title: channel.title, subtitle: channel.name,
-                                    symbol: "dot.radiowaves.left.and.right", round: true)
-                        }
-                    }
+                Section(header: WatchHeader(text: "شبکه‌ها")) {
+                    // A station plays on tap here too, as in Radio; swipe for its page.
+                    ForEach(stations) { channel in StationRow(channel: channel) { stationPage = channel.id } }
                 }
             }
             ForEach(found) { hub in
-                Section(hub.title) {
+                Section(header: WatchHeader(text: hub.title)) {
                     ForEach(Array(hub.boxes.prefix(8).enumerated()), id: \.offset) { _, box in
                         NavigationLink {
                             WatchLink(urlType: box.URLType, url: box.URL, title: box.title)
@@ -892,7 +913,12 @@ struct SearchScreen: View {
                 ContentUnavailableView("نتیجه‌ای برای «" + trimmed + "» پیدا نشد", systemImage: "magnifyingglass")
             }
         }
+        // The system search field: dictation and Scribble, drawn as one clean field.
+        .navigationDestination(item: $stationPage) { id in
+            if let channel = stations.first(where: { $0.id == id }) { ChannelScreen(channel: channel) }
+        }
         .navigationTitle("جست‌وجو")
+        .nowPlayingButton()
         .task { await model.prepare() }
         .task(id: query) {
             try? await Task.sleep(nanoseconds: 600_000_000)
@@ -917,11 +943,15 @@ struct SavedScreen: View {
             } else {
                 List {
                     if part == .favorites {
+                        // Stations play on tap, as on Home and on iPhone; books and series open their page.
                         ForEach(items) { item in
-                            NavigationLink { SavedDestination(item: item) } label: {
-                                ItemRow(image: item.image, title: item.title, subtitle: item.subtitle,
-                                        symbol: item.kind == .channel ? "dot.radiowaves.left.and.right" : "headphones",
-                                        round: item.kind == .channel)
+                            if item.kind == .channel {
+                                PlaySavedButton(item: item)
+                            } else {
+                                NavigationLink { SavedDestination(item: item) } label: {
+                                    ItemRow(image: item.image, title: item.title, subtitle: item.subtitle,
+                                            symbol: item.artSymbol)
+                                }
                             }
                         }
                         .onDelete { library.removeFavorites(at: $0) }
@@ -929,7 +959,7 @@ struct SavedScreen: View {
                         ForEach(items) { item in
                             if item.kind == .home {
                                 NavigationLink { SavedDestination(item: item) } label: {
-                                    ItemRow(image: item.image, title: item.title, subtitle: item.subtitle, symbol: "rectangle.stack.fill")
+                                    ItemRow(image: item.image, title: item.title, subtitle: item.subtitle, symbol: "square.stack.3d.up.fill")
                                 }
                             } else {
                                 PlaySavedButton(item: item)
@@ -940,6 +970,7 @@ struct SavedScreen: View {
             }
         }
         .navigationTitle(part == .favorites ? "علاقه‌مندی‌ها" : "تاریخچه")
+        .nowPlayingButton()
     }
 }
 
@@ -955,16 +986,31 @@ struct DownloadsScreen: View {
                                        description: Text("در صفحهٔ هر کتاب، بخش را به راست بکشید و «دانلود» را بزنید."))
             } else {
                 List {
-                    Section {
-                        ForEach(downloads.items) { item in
-                            Button { play(item) } label: {
-                                ItemRow(image: item.image, title: item.title,
-                                        subtitle: Format.length(seconds: (Double(item.durationMs) ?? 0) / 1000))
+                    // One section per book, its files in book order, each with a play cue.
+                    let order = downloads.items.map(\.album).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+                    ForEach(order, id: \.self) { album in
+                        Section(header: WatchHeader(text: album)) {
+                            ForEach(sorted(album)) { item in
+                                let on = player.track.map { DownloadStore.key(for: $0) == item.id } ?? false
+                                Button { play(item) } label: {
+                                    HStack(spacing: 6) {
+                                        ItemRow(image: item.image, title: item.title,
+                                                subtitle: Format.length(seconds: (Double(item.durationMs) ?? 0) / 1000),
+                                                symbol: item.source?.artSymbol ?? "headphones")
+                                        Image(systemName: on ? "waveform" : "play.fill")
+                                            .font(.system(size: on ? 15 : 13, weight: .bold))
+                                            .waving(on && player.isPlaying)
+                                            .foregroundStyle(Theme.accentText)
+                                            .accessibilityHidden(true)
+                                    }
+                                }
+                            }
+                            .onDelete { offsets in
+                                for item in offsets.map({ sorted(album)[$0] }) { downloads.delete(item) }
                             }
                         }
-                        .onDelete { offsets in
-                            for item in offsets.map({ downloads.items[$0] }) { downloads.delete(item) }
-                        }
+                    }
+                    Section {
                     } footer: {
                         Text(Format.fa(downloads.items.count) + " فایل، " + Format.bytes(downloads.totalBytes))
                     }
@@ -972,19 +1018,24 @@ struct DownloadsScreen: View {
             }
         }
         .navigationTitle("دانلودها")
+        .nowPlayingButton()
     }
 
-    /// Plays a saved file with the other files of the same album queued around it.
+    private func sorted(_ album: String) -> [DownloadedItem] {
+        downloads.items.filter { $0.album == album }.sorted { ($0.trackIndex ?? .max) < ($1.trackIndex ?? .max) }
+    }
+
+    /// Plays a saved file with the other files of the same album queued around it, keeping its
+    /// book (history, its page, its place).
     private func play(_ item: DownloadedItem) {
-        Haptics.tap()
-        let album = downloads.items.filter { $0.album == item.album }
+        let album = sorted(item.album)
         let tracks: [[String: String]] = album.map {
             ["name": $0.title, "duration": $0.durationMs, "FileID": $0.id, "playUrl": downloads.fileURL(for: $0).absoluteString]
         }
         let json: [String: Any] = ["itemid": "download-" + item.album, "title": item.album, "chTitle": "دانلودها", "items": tracks]
         guard let data = try? JSONSerialization.data(withJSONObject: json),
               let detail = try? JSONDecoder().decode(PlayerDetail.self, from: data) else { return }
-        player.play(detail, at: album.firstIndex { $0.id == item.id } ?? 0)
+        player.play(detail, at: album.firstIndex { $0.id == item.id } ?? 0, source: item.source)
         nav.showPlayer = true
     }
 }
@@ -999,9 +1050,16 @@ struct WatchSettings: View {
         List {
             Section {
                 Toggle("بلندگوی ساعت", isOn: $speaker)
-                    .onChange(of: speaker) { _, _ in player.configureWatchSession() }
+                    .onChange(of: speaker) { _, _ in
+                        // Switch the route without losing your place: pause, reconfigure, carry on.
+                        let wasPlaying = player.isPlaying
+                        if wasPlaying { player.pause() }
+                        player.configureWatchSession()
+                        if wasPlaying { player.toggle() }
+                    }
             } footer: {
-                Text("اگر خاموش باشد، صدا به هدفون یا بلندگوی بلوتوث می‌رود.")
+                Text(speaker ? "پخش از بلندگوی ساعت ممکن است با خاموش شدن صفحه قطع شود؛ برای شنیدن طولانی، هدفون بهتر است."
+                             : "اگر خاموش باشد، صدا به هدفون یا بلندگوی بلوتوث می‌رود.")
             }
             Section {
                 Picker("سرعت پخش", selection: Binding(get: { player.rate }, set: { player.setRate($0) })) {
@@ -1024,6 +1082,7 @@ struct WatchSettings: View {
             }
         }
         .navigationTitle("تنظیمات")
+        .nowPlayingButton()
         .confirmationDialog("همهٔ دانلودهای این ساعت حذف شوند؟", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("حذف همه", role: .destructive) { downloads.deleteAll() }
             Button("انصراف", role: .cancel) {}
@@ -1048,5 +1107,84 @@ extension View {
     func watchTitle(_ title: String) -> some View {
         // A long one is cut at a word, never mid-word.
         navigationTitle(title.count <= 11 ? title : Self.shortTitle(title))
+            .nowPlayingButton()
+    }
+
+    /// A way back to the player from any screen, as in Music and Podcasts on the watch.
+    func nowPlayingButton() -> some View { modifier(NowPlayingButton()) }
+}
+
+
+/// A section title that sits back from the rows, as on iPhone.
+struct WatchHeader: View {
+    let text: String
+    var body: some View {
+        Text(text).font(.vz(.footnote)).foregroundStyle(.secondary)
+    }
+}
+
+/// A small "now playing" button in the corner of every screen while something is loaded.
+private struct NowPlayingButton: ViewModifier {
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var nav: WatchNav
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if player.album != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { nav.showPlayer = true } label: {
+                        Image(systemName: "waveform")
+                            .waving(player.isPlaying)
+                    }
+                    .accessibilityLabel((player.isPlaying ? "در حال پخش: " : "متوقف: ") + Format.dropLiveTag(player.title))
+                }
+            }
+        }
+    }
+}
+
+/// A series' main button on the watch: carry on with an episode you started, otherwise play the
+/// newest (or the first) one.
+private struct WatchSeriesPlay: View {
+    let tab: LinkTab
+    let seriesName: String
+    @EnvironmentObject private var nav: WatchNav
+    @EnvironmentObject private var player: Player
+    @State private var items: [SavedItem] = []
+    @State private var loaded = false
+
+    var body: some View {
+        Group {
+            if !loaded {
+                // In place from the start, so the rows below do not jump when the episodes arrive.
+                Label { Text("پخش").font(.vz(.headline)) } icon: { ProgressView() }
+                    .foregroundStyle(.secondary)
+            } else if !items.isEmpty {
+                let started = items.first { (Player.progress(for: $0) ?? 0) > 0.01 && (Player.progress(for: $0) ?? 0) < 0.99 }
+                let target = started ?? items[0]
+                let on = player.isOn(target)
+                AsyncButton {
+                    if on { nav.showPlayer = true } else { try await nav.play { try await Playback.play(saved: target) } }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(on ? "در حال پخش" : (started != nil ? "ادامه" : (tab.type == "1" ? "تازه‌ترین قسمت" : "شروع شنیدن")),
+                              systemImage: on ? "waveform" : "play.fill")
+                            .font(.vz(.headline))
+                        Text(target.title).font(.vz(.caption2)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                    }
+                }
+                .listItemTint(Theme.accentFill)
+                .accessibilityAddTraits(.startsMediaSession)
+            }
+        }
+        .task {
+            guard items.isEmpty else { return }
+            if tab.type == "1", let list = try? await API.get(ProgramEpisodes.self, tab.feedAddress) {
+                items = list.episodes.prefix(10).map { SavedItem(kind: .play, url: $0.PlayURL, title: $0.dateTitle, subtitle: seriesName, image: "") }
+            } else if let page = try? await API.get(FeedPage.self, tab.feedAddress) {
+                items = page.Containers.flatMap(\.boxes).prefix(10).compactMap(\.saved).filter { $0.kind != .home }
+            }
+            loaded = true
+        }
     }
 }

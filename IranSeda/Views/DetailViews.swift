@@ -43,11 +43,11 @@ struct DetailView: View {
                         TrackRow(detail: detail, index: index, track: track, source: saved)
                     }
                 } header: {
-                    Text(Format.fa(detail.items.count) + " بخش")
+                    ListHeader(text: Format.fa(detail.items.count) + " بخش")
                 }
 
                 if !detail.related.isEmpty {
-                    Section("مرتبط") {
+                    Section(header: ListHeader(text: "مرتبط")) {
                         ForEach(Array(detail.related.enumerated()), id: \.offset) { _, item in
                             NavigationLink {
                                 LinkDestination(urlType: item.urlType.isEmpty ? "9" : item.urlType, url: item.URL, title: item.title)
@@ -64,6 +64,7 @@ struct DetailView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
             .contentMargins(.top, 4, for: .scrollContent)
             .modifier(TitleOnScroll(shown: $titleShown, threshold: wide ? -1 : 300))
             }
@@ -97,17 +98,23 @@ struct DetailView: View {
                         player.play(detail, at: finished ? start : (resumeAt ?? start), source: saved)
                     }
                 } label: {
-                    // While it plays, the page's button states that (with a moving waveform); a tap still pauses.
-                    Label(on ? (player.isPlaying ? "در حال پخش" : "ادامه") : (resumeAt != nil && !finished ? "ادامه" : "پخش"),
-                          systemImage: on && player.isPlaying ? "waveform" : "play.fill")
-                        .labelStyle(.titleAndIcon)
-                        .symbolEffect(.variableColor.iterative, isActive: on && player.isPlaying)
-                        .frame(maxWidth: .infinity)
+                    // The button names what a tap will do: pause while playing, otherwise resume or play.
+                    let label = on ? (player.isPlaying ? "مکث" : "ادامه") : (resumeAt != nil && !finished ? "ادامه" : "پخش")
+                    if on && player.isBuffering {
+                        // Waiting for the stream: say so instead of a pause button that seems to do nothing.
+                        Label { Text("در حال اتصال…") } icon: { ProgressView().tint(.white) }
+                            .labelStyle(.titleAndIcon)
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        Label(label, systemImage: on && player.isPlaying ? "pause.fill" : "play.fill")
+                            .labelStyle(.titleAndIcon)
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(maxWidth: .infinity)
+                    }
                 }
                 .buttonStyle(ProminentButtonStyle())
-                .accessibilityLabel(on && player.isPlaying ? "مکث" : (on || (resumeAt != nil && !finished) ? "ادامه" : "پخش"))
                 .accessibilityAddTraits(.startsMediaSession)
-                .disabled(detail.items.isEmpty)
+                .inactive(detail.items.isEmpty)
                 .contextMenu {
                     Button { player.play(detail, at: start, source: saved) } label: {
                         Label("پخش از ابتدا", systemImage: "backward.end")
@@ -140,13 +147,22 @@ struct DetailView: View {
                     .accessibilityHint(Format.fa(downloadable.count) + " بخش برای شنیدن بدون اینترنت")
                 }
             }
-            if let resumeAt, !finished, !on, detail.items.indices.contains(resumeAt) {
+            if on, let track = player.track {
+                // Playing: where you are, so the page still says it.
+                Text("در حال پخش: «" + (track.name.isEmpty ? detail.displayTitle : track.name) + "»")
+                    .font(.vz(.footnote))
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+            } else if let resumeAt, !finished, detail.items.indices.contains(resumeAt) {
                 let track = detail.items[resumeAt]
-                HStack(spacing: 10) {
-                    Text("از «" + (track.name.isEmpty ? Format.fa(resumeAt + 1) : track.name) + "»" + remaining(track))
+                let resumeRow = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
+                resumeRow {
+                    Text("ادامه از «" + (track.name.isEmpty ? Format.fa(resumeAt + 1) : track.name) + "»" + remaining(track))
                         .font(.vz(.footnote))
                         .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     // Starting over, in plain sight rather than only in a long-press menu.
                     Button("از ابتدا") {
                         Haptics.tap()
@@ -242,7 +258,7 @@ private struct TrackRow: View {
     }
 
     private func a11yValue(total: Double, heard: Double?) -> String {
-        if isCurrent { return player.isPlaying ? "در حال پخش" : "متوقف" }
+        if isCurrent { return player.isPlaying ? "در حال پخش" : "مکث‌شده" }
         if let heard, total > 0 { return Format.spoken(max(total - heard, 0)) + " مانده" }
         return total > 0 ? Format.spoken(total) : ""
     }
@@ -260,7 +276,9 @@ private struct TrackRow: View {
                 Haptics.tap()
                 downloads.download(track, from: detail, source: source)
             } label: {
-                Image(systemName: "arrow.down.circle").font(.vz(.title3)).frame(width: 44, height: 44)
+                // Quiet grey, like the (i) buttons: the green disc beside it is the row's one action.
+                Image(systemName: "arrow.down.circle").font(.vz(.title3)).foregroundStyle(Theme.secondaryText)
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("دانلود " + (track.name.isEmpty ? detail.displayTitle : track.name))
@@ -274,7 +292,10 @@ struct HomeInfoView: View {
     let url: String
     let title: String
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var titleShown = false
+    /// An episode's own page, opened from its (i): pushed from the list, not from inside a row.
+    @State private var episodePage: EpisodePage?
 
     var body: some View {
         Loader(load: { try await API.get(HomeInfo.self, url) }) { info in
@@ -286,10 +307,12 @@ struct HomeInfoView: View {
             List {
                 Section {
                     VStack(spacing: 12) {
-                        Artwork(link: info.imageurl, title: "", symbol: "rectangle.stack.fill")
-                            .frame(width: sizeClass == .regular ? 200 : 150, height: sizeClass == .regular ? 200 : 150)
-                            .clipShape(RoundedRectangle(cornerRadius: 18))
-                            .shadow(color: .black.opacity(0.18), radius: 14, y: 8)
+                        // Same hero art as a book's page: one size, radius and shadow for every page header.
+                        Artwork(link: info.imageurl, title: "", symbol: "square.stack.3d.up.fill")
+                            // Smaller at the largest text sizes, so the play button stays in view.
+                            .frame(width: typeSize.isAccessibilitySize ? 96 : 200, height: typeSize.isAccessibilitySize ? 96 : 200)
+                            .clipShape(RoundedRectangle(cornerRadius: 20))
+                            .shadow(color: .black.opacity(0.2), radius: 18, y: 10)
                         Text(name).font(.display(.title2)).multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
                         if !info.radioName.isEmpty {
@@ -306,7 +329,7 @@ struct HomeInfoView: View {
                 }
 
                 if let episodesTab {
-                    LatestEpisodes(tab: episodesTab, seriesName: name)
+                    LatestEpisodes(tab: episodesTab, seriesName: name) { episodePage = $0 }
                 }
 
                 let others = tabs.filter { $0.id != episodesTab?.id }
@@ -327,9 +350,13 @@ struct HomeInfoView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
             .readableWidth()
             .contentMargins(.top, 4, for: .scrollContent)
             .modifier(TitleOnScroll(shown: $titleShown, threshold: 240))
+            .navigationDestination(item: $episodePage) { page in
+                LinkDestination(urlType: page.urlType, url: page.url, title: page.title)
+            }
             .navigationTitle(titleShown ? name : "")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { FavoriteButton(item: saved) }
@@ -351,16 +378,28 @@ struct HomeInfoView: View {
 }
 
 /// The first few episodes of a series, with a link to all of them.
+/// An episode page to push from a series.
+struct EpisodePage: Hashable, Identifiable {
+    var urlType: String
+    var url: String
+    var title: String
+    var id: String { url }
+}
+
 private struct LatestEpisodes: View {
     let tab: LinkTab
     let seriesName: String
+    let openPage: (EpisodePage) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var nav: AppNav
+    @EnvironmentObject private var player: Player
     private struct Row {
         var title: String
         var subtitle: String
         var urlType: String
         var link: String
         var play: Bool
+        var image: String = ""
     }
     @State private var rows: [Row] = []
     @State private var total = 0
@@ -376,27 +415,34 @@ private struct LatestEpisodes: View {
                 return (Player.progress(for: item) ?? 0) > 0 && (Player.progress(for: item) ?? 0) < 0.99
             }
             let target = started ?? first
+            let targetItem = SavedItem(kind: target.play ? .play : .detail, url: target.link, title: target.title, subtitle: seriesName, image: "")
+            // Already loaded in the player: the button pauses or resumes it instead of reloading.
+            let on = player.isOn(targetItem)
             Section {
                 AsyncButton {
-                    let saved = SavedItem(kind: target.play ? .play : .detail, url: target.link, title: target.title, subtitle: seriesName, image: "")
-                    try await Playback.play(saved: saved)
+                    if on { player.toggle() } else { try await Playback.play(saved: targetItem) }
                 } label: {
                     // Says what it does; which episode is named in the line under it.
-                    Label(started != nil ? "ادامهٔ شنیدن" : (tab.type == "1" ? "پخش تازه‌ترین قسمت" : "شروع شنیدن"), systemImage: "play.fill")
+                    Label(on ? (player.isPlaying ? "مکث" : "ادامه") : (started != nil ? "ادامه" : (tab.type == "1" ? "پخش تازه‌ترین قسمت" : "شروع شنیدن")),
+                          systemImage: on && player.isPlaying ? "pause.fill" : "play.fill")
                         .labelStyle(.titleAndIcon)
+                        .contentTransition(.symbolEffect(.replace))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(ProminentButtonStyle())
-                .accessibilityValue(target.title)
+                .accessibilityValue(target.title + (started != nil && !on ? "، " + Format.percent(Player.progress(for: targetItem) ?? 0) + " شنیده‌شده" : ""))
                 .accessibilityAddTraits(.startsMediaSession)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                Text((started != nil ? "نیمه‌کاره: «" : (tab.type == "1" ? "تازه‌ترین قسمت: «" : "نخستین قسمت: «")) + target.title + "»")
+                // The same wording as a book's page: "ادامه از «…»"، and how much is heard.
+                Text((on ? "در حال پخش: «" : (started != nil ? "ادامه از «" : (tab.type == "1" ? "تازه‌ترین قسمت: «" : "نخستین قسمت: «"))) + target.title + "»"
+                     + (started != nil && !on ? "، " + Format.percent(Player.progress(for: targetItem) ?? 0) + " شنیده‌شده" : ""))
                     .font(.vz(.footnote))
                     .foregroundStyle(Theme.secondaryText)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -413,16 +459,62 @@ private struct LatestEpisodes: View {
                 if row.play {
                     EpisodeRow(title: row.title, subtitle: row.subtitle, link: row.link)
                 } else {
-                    NavigationLink {
-                        LinkDestination(urlType: row.urlType, url: row.link, title: row.title)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(row.title).font(.vz(.body, .medium)).lineLimit(2)
-                            if !row.subtitle.isEmpty {
-                                Text(row.subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                    // An episode plays on tap, as every episode list does; its page is behind (i) and the menu.
+                    let item = SavedItem(kind: .detail, url: row.link, title: row.title, subtitle: seriesName, image: row.image)
+                    let done = Player.progress(for: item)
+                    let playing = player.isOn(item)
+                    let page = EpisodePage(urlType: row.urlType, url: row.link, title: row.title)
+                    HStack(spacing: 12) {
+                        AsyncButton {
+                            if playing { player.toggle() } else { try await Playback.play(saved: item) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Artwork(link: row.image, title: "", symbol: "headphones")
+                                    .frame(width: 48, height: 48)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    // "قسمت ۱: فانوس دریایی" → a small "قسمت ۱" over the name, never broken at the colon.
+                                    let parts = Format.splitTitle(row.title)
+                                    if let number = parts.number {
+                                        Text(number).font(.vz(.caption, .medium)).foregroundStyle(Theme.secondaryText)
+                                    }
+                                    Text(parts.name).font(.vz(.body, playing ? .semibold : .medium)).lineLimit(2)
+                                        .foregroundStyle(playing ? Color.accentColor : Color.primary)
+                                    if let done, done >= 0.99 {
+                                        Label("شنیده‌شده", systemImage: "checkmark.circle.fill")
+                                            .font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
+                                    } else if !row.subtitle.isEmpty {
+                                        Text(row.subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                                    }
+                                    if let done, done > 0.01, done < 0.99 {
+                                        RowProgress(value: done)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                                PlayGlyph(playing: player.isPlaying, active: playing)
                             }
+                            .contentShape(Rectangle())
                         }
-                        .frame(minHeight: 44)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(row.title)
+                        .accessibilityValue(playing ? (player.isPlaying ? "در حال پخش" : "مکث‌شده")
+                                            : (done.map { $0 >= 0.99 ? "شنیده‌شده" : Format.percent($0) + " شنیده‌شده" } ?? ""))
+                        .accessibilityAddTraits(.startsMediaSession)
+                        .accessibilityAction(named: "صفحهٔ قسمت") { openPage(page) }
+
+                        Button { openPage(page) } label: {
+                            Image(systemName: "info.circle")
+                                .font(.title3)
+                                .foregroundStyle(Theme.secondaryText)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("صفحهٔ " + row.title)
+                    }
+                    .frame(minHeight: 52)
+                    .contextMenu {
+                        Button { openPage(page) } label: { Label("صفحهٔ قسمت", systemImage: "info.circle") }
                     }
                 }
             }
@@ -440,7 +532,7 @@ private struct LatestEpisodes: View {
                 }
             }
         } header: {
-            Text(tab.title)
+            ListHeader(text: tab.title)
         }
         .task {
             guard !loaded else { return }
@@ -449,7 +541,7 @@ private struct LatestEpisodes: View {
                 total = list.episodes.count
             } else if let page = try? await API.get(FeedPage.self, tab.feedAddress) {
                 let boxes = page.Containers.flatMap(\.boxes).filter { !$0.URL.isEmpty }
-                rows = boxes.map { Row(title: $0.title, subtitle: $0.subtitle, urlType: $0.URLType, link: $0.URL, play: false) }
+                rows = boxes.map { Row(title: $0.title, subtitle: $0.subtitle, urlType: $0.URLType, link: $0.URL, play: false, image: $0.image) }
                 more = page.hasMore
                 total = page.hasMore ? 0 : boxes.count
             }
@@ -463,6 +555,8 @@ private struct EpisodeRow: View {
     let title: String
     let subtitle: String
     let link: String
+    /// Length in seconds, when the list knows it: shown as "۲ ساعت", or as what is left once started.
+    var length: Double = 0
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var nav: AppNav
 
@@ -478,10 +572,22 @@ private struct EpisodeRow: View {
                     Text(title)
                         .font(.vz(.body, on ? .semibold : .medium))
                         .foregroundStyle(on ? Color.accentColor : Color.primary)
-                    if !subtitle.isEmpty {
-                        Text(subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                        // Not heard yet: a small dot in the margin, as in Podcasts; titles keep one edge.
+                        .overlay(alignment: .leading) {
+                            if done == nil && !on {
+                                Circle().fill(Color.accentColor).frame(width: 7, height: 7)
+                                    .offset(x: -13)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                    let started = (done ?? 0) > 0 && (done ?? 0) < 0.99
+                    let caption = started && length > 0
+                        ? Format.length(seconds: length * (1 - (done ?? 0))) + " مانده"
+                        : (subtitle.isEmpty && length > 0 ? Format.length(seconds: length) : subtitle)
+                    if !caption.isEmpty {
+                        Text(caption).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
                     }
-                    if let done, done > 0, done < 0.99 {
+                    if let done, started {
                         RowProgress(value: done)
                     }
                 }
@@ -496,9 +602,9 @@ private struct EpisodeRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(link.isEmpty)
-        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف")
-                            : (done.map { $0 >= 0.99 ? "شنیده‌شده" : ($0 > 0 ? Format.fa(Int($0 * 100)) + "٪ شنیده‌شده" : "") } ?? ""))
+        .inactive(link.isEmpty)
+        .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "مکث‌شده")
+                            : (done.map { $0 >= 0.99 ? "شنیده‌شده" : ($0 > 0 ? Format.percent($0) + " شنیده‌شده" : "") } ?? "شنیده‌نشده"))
         .accessibilityAddTraits(.startsMediaSession)
         .contextMenu {
             Button {
@@ -531,18 +637,25 @@ struct EpisodesView: View {
                             let extra = common.isEmpty ? episode.description1.trimmingCharacters(in: .whitespaces) : ""
                             EpisodeRow(title: episode.dateTitle,
                                        subtitle: [commonTime.isEmpty ? episode.timeAndLength : "", extra].filter { !$0.isEmpty }.joined(separator: "، "),
-                                       link: episode.PlayURL)
+                                       link: episode.PlayURL,
+                                       length: Double(episode.duration) ?? 0)
                         }
                     } header: {
                         // "پخش ساعت ۲۲:۰۰ به مدت ۲ ساعت" rather than two bare times in a row.
-                        let when = commonTime.isEmpty ? "" : "پخش ساعت " + commonTime.replacingOccurrences(of: "، ", with: " به مدت ")
+                        // No-break spaces keep "ساعت ۲۲:۰۰" and "به مدت ۲ ساعت" whole when the line wraps.
+                        let when = commonTime.isEmpty ? "" : ("پخش ساعت " + commonTime.replacingOccurrences(of: "، ", with: " به مدت "))
+                            .replacingOccurrences(of: "ساعت ", with: "ساعت\u{00A0}")
+                            .replacingOccurrences(of: "به مدت ", with: "به\u{00A0}مدت\u{00A0}")
                         let head = [common, when].filter { !$0.isEmpty }.joined(separator: "؛ ")
-                        if !head.isEmpty { Text(head) }
+                        if !head.isEmpty { ListHeader(text: head) }
                     } footer: {
                         Text(Format.fa(list.episodes.count) + " قسمت")
+                            .font(.vz(.footnote))
+                            .foregroundStyle(Theme.secondaryText)
                     }
                 }
                 .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
                 .readableWidth()
             }
         }
@@ -559,13 +672,16 @@ private struct HeroBlock<Actions: View>: View {
     @Binding var expanded: Bool
     @ViewBuilder let actions: () -> Actions
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var fullHeight: CGFloat = 0
     @State private var shownHeight: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 16) {
             Artwork(link: detail.cover, title: "", symbol: "headphones")
-                .frame(width: sizeClass == .regular ? 300 : 200, height: sizeClass == .regular ? 300 : 200)
+                // Smaller at the largest text sizes, so the play button stays on the first screen.
+                .frame(width: typeSize.isAccessibilitySize ? 96 : (sizeClass == .regular ? 300 : 200),
+                       height: typeSize.isAccessibilitySize ? 96 : (sizeClass == .regular ? 300 : 200))
                 .clipShape(RoundedRectangle(cornerRadius: 20))
                 .shadow(color: .black.opacity(0.2), radius: 18, y: 10)
             VStack(spacing: 6) {
@@ -581,15 +697,15 @@ private struct HeroBlock<Actions: View>: View {
             }
             actions()
             let full = [detail.abstract, detail.desc].filter { !$0.isEmpty }.joined(separator: "\n\n")
-            // Collapsed, paragraphs run on so four lines say more; expanded, they get their breaks back.
+            // Collapsed, paragraphs run on so three lines say more; expanded, they get their breaks back.
             let about = expanded ? full : full.replacingOccurrences(of: "\n\n", with: " ").replacingOccurrences(of: "\n", with: " ")
             if !about.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 0) {
                     Text(about)
                         .font(.vz(.callout))
                         .foregroundStyle(.primary.opacity(0.85))
                         .lineSpacing(3)
-                        .lineLimit(expanded ? nil : 4)
+                        .lineLimit(expanded ? nil : 3)
                         // "More" only when the text is actually cut.
                         .background {
                             Text(about).font(.vz(.callout)).lineSpacing(3)
@@ -602,9 +718,11 @@ private struct HeroBlock<Actions: View>: View {
                         Button(expanded ? "کمتر" : "بیشتر") { withAnimation(.snappy) { expanded.toggle() } }
                             .font(.vz(.subheadline, .semibold))
                             .buttonStyle(.borderless)
+                            // Sits right under the text; the 44 pt target reaches into the space around it.
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
-                            .accessibilityLabel(expanded ? "خلاصهٔ توضیحات" : "نمایش کامل توضیحات")
+                            .padding(.vertical, -10)
+                            .accessibilityHint(expanded ? "توضیحات کوتاه می‌شود" : "همهٔ توضیحات نشان داده می‌شود")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -18,7 +18,10 @@ struct LibraryView: View {
     @State private var showSettings = Demo.screen == "settings"
     @State private var editMode: EditMode = .inactive
     @State private var confirmClear = false
+    @State private var confirmDeleteAll = false
     @State private var pendingDelete: DownloadedItem?
+    /// A station page opened from a favourite's (i): pushed from the list, not from inside a row.
+    @State private var openSaved: SavedItem?
 
     init() {
         let start: Part
@@ -33,13 +36,15 @@ struct LibraryView: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("نمای کتابخانه", selection: $part) {
-                // Downloads in progress show as a count on their own segment, not as a red badge.
-                ForEach(Part.allCases, id: \.self) { part in
-                    Text(part == .downloads && !downloads.active.isEmpty
-                         ? part.rawValue + " (" + Format.fa(downloads.active.count) + ")" : part.rawValue).tag(part)
+                                ForEach(Part.allCases, id: \.self) { part in
+                    // Plain names: the "در حال دانلود" section below says what is arriving.
+                    Text(part.rawValue)
+                        .accessibilityLabel(part == .downloads && !downloads.active.isEmpty
+                                            ? part.rawValue + "، " + Format.fa(downloads.active.count) + " فایل در حال دانلود" : part.rawValue)
+                        .tag(part)
                 }
             }
-            .pickerStyle(.segmented)
+            .modifier(SegmentedOrMenu())
             .padding(.horizontal, Theme.gutter)
             .padding(.vertical, 8)
             .readableFrame(600)
@@ -53,28 +58,53 @@ struct LibraryView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("کتابخانه")
         .toolbar {
-            if part == .favorites && library.favorites.count > 1 {
+            if editMode.isEditing {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(editMode.isEditing ? "تمام" : "ویرایش") {
-                        withAnimation { editMode = editMode.isEditing ? .inactive : .active }
-                    }
-                    .fontWeight(editMode.isEditing ? .semibold : .regular)
+                    Button("تمام") { withAnimation { editMode = .inactive } }
+                        .fontWeight(.semibold)
                 }
-            }
-            if part == .recents && !library.recents.isEmpty {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("پاک کردن", role: .destructive) { confirmClear = true }
-                        .tint(Theme.live)
+            } else {
+                // One quiet "…" in the same place on every segment, grouped with the gear on one glass.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        // Only what can be done now: no greyed items.
+                        switch part {
+                        case .favorites:
+                            if library.favorites.count > 1 {
+                                Button { withAnimation { editMode = .active } } label: {
+                                    Label("ویرایش ترتیب", systemImage: "arrow.up.arrow.down")
+                                }
+                            }
+                        case .downloads:
+                            if !downloads.items.isEmpty {
+                                Button(role: .destructive) { confirmDeleteAll = true } label: {
+                                    Label("حذف همهٔ دانلودها", systemImage: "trash")
+                                }
+                            }
+                        case .recents:
+                            if !library.recents.isEmpty {
+                                Button(role: .destructive) { confirmClear = true } label: {
+                                    Label("پاک کردن تاریخچهٔ شنیدن", systemImage: "trash")
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                    .tint(.primary)
+                    .accessibilityLabel("گزینه‌های " + part.rawValue)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                    .tint(.primary)
                     .accessibilityLabel("تنظیمات")
             }
         }
         .adaptiveLargeTitle()
         // iPhone pushes Settings; iPad shows it as a form sheet, as system apps do.
         .navigationDestination(isPresented: Binding(get: { showSettings && sizeClass != .regular }, set: { showSettings = $0 })) { SettingsView() }
+        .navigationDestination(item: $openSaved) { SavedItemDestination(item: $0) }
         .sheet(isPresented: Binding(get: { showSettings && sizeClass == .regular }, set: { showSettings = $0 })) {
             NavigationStack {
                 SettingsView()
@@ -90,6 +120,10 @@ struct LibraryView: View {
         .confirmationDialog("این فایل از دستگاه حذف شود؟", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                             titleVisibility: .visible, presenting: pendingDelete) { item in
             Button("حذف", role: .destructive) { downloads.delete(item) }
+            Button("انصراف", role: .cancel) {}
+        }
+        .confirmationDialog("همهٔ فایل‌های دانلودشده حذف شوند؟", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+            Button("حذف همه", role: .destructive) { downloads.deleteAll() }
             Button("انصراف", role: .cancel) {}
         }
         .confirmationDialog("تاریخچهٔ شنیدن پاک شود؟", isPresented: $confirmClear, titleVisibility: .visible) {
@@ -124,8 +158,9 @@ struct LibraryView: View {
                     if !group.items.isEmpty {
                         Section {
                             ForEach(group.items) { item in
-                                SavedRow(item: item)
-                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                SavedRow(item: item, openPage: { openSaved = item })
+                                    // No full swipe: in a list you reorder, a favourite should not vanish by accident.
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                         // Leaves favourites only; nothing is deleted.
                                         Button { library.toggleFavorite(item) } label: { Label("برداشتن", systemImage: "heart.slash") }
                                             .tint(.gray)
@@ -134,16 +169,17 @@ struct LibraryView: View {
                             }
                             .onMove { move(group.items, from: $0, to: $1) }
                         } header: {
-                            Text(group.title)
+                            ListHeader(text: group.title)
                         } footer: {
                             if editMode.isEditing {
-                                Text("برای جابه‌جا کردن، دستگیرهٔ کنار هر ردیف را بکشید.")
+                                FooterText("برای جابه‌جا کردن، دستگیرهٔ کنار هر ردیف را بکشید.")
                             }
                         }
                     }
                 }
             }
             .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
             .environment(\.editMode, $editMode)
             .readableWidth()
         }
@@ -163,6 +199,7 @@ struct LibraryView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
             .readableWidth()
         }
     }
@@ -173,25 +210,28 @@ struct LibraryView: View {
             ContentUnavailableView("دانلودی ندارید", systemImage: "arrow.down.circle",
                                    description: Text("در صفحهٔ هر کتاب یا برنامه، دکمهٔ دانلود کنار هر بخش را بزنید تا بدون اینترنت گوش کنید."))
         } else {
-            let albums = Dictionary(grouping: downloads.items, by: \.album)
+            // Each book's files in book order.
+            let albums = Dictionary(grouping: downloads.items, by: \.album).mapValues { $0.sorted { ($0.trackIndex ?? .max) < ($1.trackIndex ?? .max) } }
             let order = downloads.items.map(\.album).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
             List {
                 if !active.isEmpty {
-                    Section("در حال دانلود") {
+                    Section(header: ListHeader(text: "در حال دانلود (" + Format.fa(active.count) + ")")) {
                         ForEach(active) { item in
                             let fraction = downloads.progress[item.id] ?? 0
                             HStack(spacing: 12) {
                                 HStack(spacing: 12) {
-                                    Artwork(link: item.image, title: "", symbol: "headphones")
+                                    Artwork(link: item.image, title: "", symbol: item.source?.artSymbol ?? "headphones")
                                         .frame(width: 48, height: 48)
                                         .clipShape(RoundedRectangle(cornerRadius: 10))
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(item.title).font(.vz(.body, .medium)).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                                        Text(Format.fa(Int(fraction * 100)) + "٪").font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
+                                        Text(Format.percent(fraction)).font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
                                     }
                                     Spacer(minLength: 0)
                                 }
-                                .accessibilityElement(children: .combine)
+                                // Said once: the title, then the state.
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(item.title)
                                 .accessibilityValue("در حال دانلود، " + Format.fa(Int(fraction * 100)) + " درصد")
                                 .accessibilityAction(named: "لغو دانلود") { downloads.cancel(key: item.id) }
                                 // The same ring and stop square as on the book page.
@@ -212,16 +252,17 @@ struct LibraryView: View {
                                 }
                         }
                     } header: {
-                        Text(album)
+                        ListHeader(text: album)
                     }
                 }
                 Section {
                 } footer: {
-                    Text(Format.fa(downloads.items.count) + " فایل، " + Format.bytes(downloads.totalBytes))
+                    FooterText(Format.fa(downloads.items.count) + " فایل، " + Format.bytes(downloads.totalBytes))
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
             .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
             .readableWidth()
         }
     }
@@ -229,7 +270,7 @@ struct LibraryView: View {
     /// Plays a saved file, with the other downloaded files of the same album queued around it.
     @MainActor private func play(_ item: DownloadedItem) {
         Haptics.tap()
-        let album = downloads.items.filter { $0.album == item.album }
+        let album = downloads.items.filter { $0.album == item.album }.sorted { ($0.trackIndex ?? .max) < ($1.trackIndex ?? .max) }
         let tracks: [[String: String]] = album.map {
             ["name": $0.title, "duration": $0.durationMs, "FileID": $0.id, "playUrl": downloads.fileURL(for: $0).absoluteString]
         }
@@ -257,7 +298,7 @@ private struct DownloadRow: View {
         let current = player.track.map { DownloadStore.key(for: $0) == item.id } ?? false
         let meta = [Format.length(seconds: (Double(item.durationMs) ?? 0) / 1000), item.bytes.map(Format.bytes) ?? ""].filter { !$0.isEmpty }.joined(separator: "، ")
         HStack(spacing: 12) {
-            Artwork(link: item.image, title: "", symbol: "headphones")
+            Artwork(link: item.image, title: "", symbol: item.source?.artSymbol ?? "headphones")
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 3) {
@@ -270,8 +311,9 @@ private struct DownloadRow: View {
         }
         .frame(minHeight: 52)
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(current ? (player.isPlaying ? "در حال پخش" : "متوقف") : meta)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.title)
+        .accessibilityValue(current ? (player.isPlaying ? "در حال پخش" : "مکث‌شده") : meta)
         .accessibilityAddTraits(.startsMediaSession)
     }
 }
@@ -281,11 +323,13 @@ private struct SavedRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let item: SavedItem
     @EnvironmentObject private var player: Player
-    @State private var openPage = false
+    let openPage: () -> Void
+    /// For a station: what is on air now, as in Radio and Search (the section already says "stations").
+    @State private var onAir = ""
 
     private var kindLabel: String {
         switch item.kind {
-        case .channel: return "شبکهٔ رادیویی"
+        case .channel: return onAir
         case .home: return "سریال"
         case .detail, .play: return item.subtitle
         }
@@ -295,14 +339,14 @@ private struct SavedRow: View {
         if item.kind == .channel {
             // A station plays on tap here too, as in Radio, Search and Home; (i) opens its page.
             let on = player.isOn(item)
-            HStack(spacing: 4) {
+            HStack(spacing: 16) {
                 AsyncButton {
                     if on { player.toggle() } else { try await Playback.play(saved: item) }
                 } label: {
                     HStack(spacing: 12) {
                         rowContent
                         Spacer(minLength: 0)
-                        PlayGlyph(playing: player.isPlaying, active: on)
+                        PlayGlyph(playing: player.isPlaying, active: on, live: true)
                     }
                     .contentShape(Rectangle())
                 }
@@ -310,9 +354,9 @@ private struct SavedRow: View {
                 .accessibilityValue(on ? (player.isPlaying ? "در حال پخش" : "متوقف") : kindLabel)
                 .accessibilityHint(on && player.isPlaying ? "پخش را متوقف می‌کند" : "پخش زنده را شروع می‌کند")
                 .accessibilityAddTraits(.startsMediaSession)
-                .accessibilityAction(named: "صفحهٔ شبکه") { openPage = true }
+                .accessibilityAction(named: "صفحهٔ شبکه", openPage)
 
-                Button { openPage = true } label: {
+                Button(action: openPage) {
                     Image(systemName: "info.circle").font(.title3).foregroundStyle(Theme.secondaryText)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
@@ -321,9 +365,9 @@ private struct SavedRow: View {
                 .accessibilityLabel("صفحهٔ " + item.title)
             }
             .contextMenu {
-                Button { openPage = true } label: { Label("صفحهٔ شبکه", systemImage: "info.circle") }
+                Button(action: openPage) { Label("صفحهٔ شبکه", systemImage: "info.circle") }
             }
-            .navigationDestination(isPresented: $openPage) { SavedItemDestination(item: item) }
+            .task { onAir = await OnAir.name(for: item) }
         } else {
             NavigationLink { SavedItemDestination(item: item) } label: { rowContent }
         }
@@ -347,9 +391,19 @@ private struct SavedRow: View {
     static func symbol(_ kind: SavedItem.Kind) -> String {
         switch kind {
         case .channel: return "dot.radiowaves.left.and.right"
-        case .home: return "rectangle.stack.fill"
+        case .home: return "square.stack.3d.up.fill"
         case .detail, .play: return "headphones"
         }
+    }
+}
+
+/// What a saved station has on air now (from the cached station list), for Library rows.
+enum OnAir {
+    static func name(for item: SavedItem) async -> String {
+        guard item.kind == .channel,
+              let list = try? await API.get(RadioList.self, API.radioPath),
+              let channel = list.channels.first(where: { $0.id == item.ref }) else { return "" }
+        return Format.dropLiveTag(channel.name)
     }
 }
 
@@ -360,11 +414,12 @@ private struct HistoryRow: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var nav: AppNav
+    @State private var onAir = ""
 
     var body: some View {
         let done = Player.progress(for: item)
         let when = library.lastPlayed(item).map(Format.ago) ?? ""
-        let meta = [item.kind == .channel ? "شبکهٔ رادیویی" : item.subtitle, when].filter { !$0.isEmpty }.joined(separator: "، ")
+        let meta = [item.kind == .channel ? onAir : item.subtitle, when].filter { !$0.isEmpty }.joined(separator: "، ")
         Group {
             if item.kind == .home {
                 NavigationLink { SavedItemDestination(item: item) } label: { content(done: done, meta: meta) }
@@ -380,13 +435,15 @@ private struct HistoryRow: View {
         .accessibilityValue(a11yValue(done: done, meta: meta))
         .accessibilityHint(item.kind == .home ? "" : (player.isOn(item) && player.isPlaying ? "مکث می‌کند" : "پخش را از همان‌جا ادامه می‌دهد"))
         .accessibilityAddTraits(item.kind == .home ? [] : .startsMediaSession)
+        .task { if item.kind == .channel { onAir = await OnAir.name(for: item) } }
     }
 
     private func a11yValue(done: Double?, meta: String) -> String {
-        if player.isOn(item) { return player.isPlaying ? "در حال پخش" : "متوقف" }
+        // A station stops; a book or episode pauses.
+        if player.isOn(item) { return player.isPlaying ? "در حال پخش" : (item.kind == .channel ? "متوقف" : "مکث‌شده") }
         let heard: String
         if let done, done >= 0.99 { heard = "شنیده‌شده" }
-        else if let done, done > 0 { heard = Format.fa(Int(done * 100)) + "٪ شنیده‌شده" }
+        else if let done, done > 0 { heard = Format.percent(done) + " شنیده‌شده" }
         else { heard = "" }
         return [meta, heard].filter { !$0.isEmpty }.joined(separator: "، ")
     }
@@ -412,7 +469,7 @@ private struct HistoryRow: View {
             }
             Spacer(minLength: 0)
             if item.kind != .home {
-                PlayGlyph(playing: player.isPlaying, active: player.isOn(item))
+                PlayGlyph(playing: player.isPlaying, active: player.isOn(item), live: item.kind == .channel)
             }
         }
         .frame(minHeight: 52)
@@ -438,18 +495,19 @@ struct SettingsView: View {
                     ForEach(Player.speeds, id: \.self) { Text(NowPlayingView.speedLabel($0)).tag($0) }
                 }
             } header: {
-                Text("پخش")
+                ListHeader(text: "پخش")
             } footer: {
-                Text("همان سرعتی است که در پخش‌کننده تنظیم می‌شود.")
+                FooterText("سرعت پیش‌فرض کتاب‌ها و برنامه‌ها؛ در پخش‌کننده هم می‌توانید آن را عوض کنید.")
             }
 
             Section {
-                Toggle("دانلود فقط با Wi‑Fi", isOn: $wifiOnly)
+                Toggle("دانلود فقط با وای‌فای", isOn: $wifiOnly)
                 LabeledContent("فضای دانلودها", value: Format.bytes(downloads.totalBytes))
             } header: {
-                Text("دانلود")
+                ListHeader(text: "دانلود")
             } footer: {
-                Text("وقتی این گزینه روشن باشد، فقط با Wi‑Fi دانلود می‌شود و از اینترنت همراه استفاده نمی‌شود.")
+                FooterText(wifiOnly ? "دانلودها فقط با وای‌فای انجام می‌شوند؛ پخش آنلاین با هر اینترنتی کار می‌کند."
+                              : "دانلودها با اینترنت همراه هم انجام می‌شوند.")
             }
 
             // Once shown, the rows stay after clearing (showing ۰), rather than vanishing under the finger.
@@ -464,24 +522,25 @@ struct SettingsView: View {
                         }
                     }
                 } header: {
-                    Text("فضای دستگاه")
+                    ListHeader(text: "فضای دستگاه")
                 }
             }
 
             Section {
                 // Red deep enough for 4.5:1 text (system red is about 3.6:1 on white).
-                Group {
-                    Button("حذف همهٔ دانلودها", role: .destructive) { confirmDownloads = true }
-                        .disabled(downloads.items.isEmpty)
-                    Button("پاک کردن تاریخچهٔ شنیدن", role: .destructive) { confirmHistory = true }
-                        .disabled(library.recents.isEmpty)
-                    Button("پاک کردن محل توقف پخش", role: .destructive) { confirmPositions = true }
-                }
-                .foregroundStyle(Theme.live)
+                // Grey when there is nothing to clear, so a dead button does not look live.
+                Button("حذف همهٔ دانلودها", role: .destructive) { confirmDownloads = true }
+                    .inactive(downloads.items.isEmpty)
+                    .foregroundStyle(downloads.items.isEmpty ? Theme.secondaryText : Theme.live)
+                Button("پاک کردن تاریخچهٔ شنیدن", role: .destructive) { confirmHistory = true }
+                    .inactive(library.recents.isEmpty)
+                    .foregroundStyle(library.recents.isEmpty ? Theme.secondaryText : Theme.live)
+                Button("پاک کردن محل توقف پخش", role: .destructive) { confirmPositions = true }
+                    .foregroundStyle(Theme.live)
             } header: {
-                Text("پاک کردن داده‌ها")
+                ListHeader(text: "داده‌های ذخیره‌شده")
             } footer: {
-                Text("علاقه‌مندی‌ها، تاریخچه و محل توقف پخش از راه iCloud میان آیفون، آی‌پد و اپل واچ شما همگام می‌شوند. دانلودها فقط روی همین دستگاه‌اند.")
+                FooterText("علاقه‌مندی‌ها، تاریخچه و محل توقف پخش از راه iCloud میان آیفون، آی‌پد و اپل واچ شما همگام می‌شوند. دانلودها فقط روی همین دستگاه‌اند.")
             }
 
             Section {
@@ -491,12 +550,13 @@ struct SettingsView: View {
                     Label("کد برنامه در گیت‌هاب", systemImage: "chevron.left.forwardslash.chevron.right")
                 }
             } header: {
-                Text("درباره")
+                ListHeader(text: "درباره")
             } footer: {
-                Text("این برنامه (\u{2068}Seda+\u{2069}) غیررسمی و متن‌باز است. صداها و تصویرها از سرویس عمومی ایران‌صدا می‌آیند و از آنِ صاحبانشان‌اند.")
+                FooterText("این برنامه (\u{2068}Seda+\u{2069}) غیررسمی و متن‌باز است. صداها و تصویرها از سرویس عمومی ایران‌صدا می‌آیند و از آنِ صاحبانشان‌اند.")
             }
         }
         .readableWidth()
+        .modifier(SoftBottomEdge())
         .navigationTitle("تنظیمات")
         .adaptiveLargeTitle()
         .task {

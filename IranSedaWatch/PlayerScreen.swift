@@ -1,26 +1,73 @@
 import SwiftUI
 import WatchKit
 
-/// The player, as pages you swipe up and down: controls, the system volume/output view,
-/// and options (files, speed, sleep timer).
+/// The player, as pages you swipe up and down. On a device: the system's Now Playing view (the
+/// Digital Crown sets the volume, the output is one tap away), then options with where you are
+/// in the book or programme. One transport page, never two. The simulator cannot draw the
+/// system view, so demo shots show the app's own controls in its place.
 struct PlayerScreen: View {
     @EnvironmentObject private var player: Player
 
     var body: some View {
         TabView {
-            if !Demo.isOn {
-                // First: the system's own Now Playing view, so the Digital Crown sets the volume
-                // and the output can be picked straight away.
+            if Demo.isOn {
+                PlayerControls()
+                    // The item's own colour behind the controls, not whatever screen is underneath.
+                    .containerBackground(Theme.tint(for: player.album?.displayTitle ?? "",
+                                                    symbol: player.isLive ? "dot.radiowaves.left.and.right" : "headphones").gradient,
+                                         for: .tabView)
+            } else {
                 NowPlayingView()
             }
-            PlayerControls()
-                // The item's own colour behind the controls, not whatever screen is underneath.
-                .containerBackground(Theme.tint(for: player.album?.displayTitle ?? "",
-                                                symbol: player.isLive ? "dot.radiowaves.left.and.right" : "headphones").gradient,
-                                     for: .tabView)
             PlayerOptions()
         }
         .tabViewStyle(.verticalPage)
+    }
+}
+
+/// Live radio on the wrist: how far into the programme, until when, and what is next.
+struct WatchLiveNow: View {
+    @EnvironmentObject private var player: Player
+    @State private var now: ScheduleRecord?
+    @State private var next: ScheduleRecord?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let now, let next, let from = Double(now.start), let to = Double(next.start), to > from {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    let done = (context.date.timeIntervalSince1970 * 1000 - from) / (to - from)
+                    ProgressLine(value: done).frame(height: 3)
+                        .accessibilityHidden(false)
+                        .accessibilityElement()
+                        .accessibilityLabel("پیشرفت برنامه")
+                        .accessibilityValue("تا " + Format.time(epochMs: next.start))
+                }
+                Text("تا " + Format.time(epochMs: next.start) + "، بعدی: " + Format.dropLiveTag(next.programname))
+                    .font(.vz(.caption2))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            } else if let station = player.source?.title, !station.isEmpty {
+                // No schedule to read: say where the sound comes from instead of leaving a gap.
+                Text("پخش زنده از " + station)
+                    .font(.vz(.caption2))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task(id: player.source?.ref) { await load() }
+    }
+
+    private func load() async {
+        guard let id = player.source?.ref, player.source?.kind == .channel,
+              let list = try? await API.get(RadioList.self, API.radioPath),
+              let channel = list.channels.first(where: { $0.id == id }),
+              let tab = channel.tabs.first(where: { $0.type == "2" && !$0.feedAddress.isEmpty }),
+              let schedule = try? await API.get(Schedule.self, tab.feedAddress) else { return }
+        let ms = Date().timeIntervalSince1970 * 1000
+        let records = schedule.EPGRecords
+        if let i = records.lastIndex(where: { (Double($0.start) ?? .infinity) <= ms }) {
+            now = records[i]
+            next = records.indices.contains(i + 1) ? records[i + 1] : nil
+        }
     }
 }
 
@@ -38,7 +85,10 @@ private struct PlayerControls: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if player.isLive {
-                LiveBadge(compact: true)
+                // White on red: red text alone is lost on the station's crimson.
+                LiveBadge(compact: true, filled: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                WatchLiveNow()
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 VStack(spacing: 3) {
@@ -46,7 +96,8 @@ private struct PlayerControls: View {
                         .accessibilityHidden(false)
                         .accessibilityElement()
                         .accessibilityLabel("موقعیت پخش")
-                        .accessibilityValue(Format.spoken(player.position) + " از " + Format.spoken(player.duration))
+                        .accessibilityValue(Format.spoken(player.position) + " از " + Format.spoken(player.duration)
+                                            + "، " + Format.spoken(max(player.duration - player.position, 0) / Double(player.rate)) + " مانده")
                         .accessibilityAdjustableAction { direction in
                             switch direction {
                             case .increment: player.skip(15)
@@ -57,7 +108,8 @@ private struct PlayerControls: View {
                     HStack {
                         Text(Format.clock(player.position))
                         Spacer()
-                        Text("−" + Format.clock(max(player.duration - player.position, 0)))
+                        // What is left at the chosen speed, as on iPhone.
+                        Text("−" + Format.clock(max(player.duration - player.position, 0) / Double(player.rate)))
                     }
                     .font(.vz(.caption2))
                     .foregroundStyle(.secondary)
@@ -86,29 +138,29 @@ private struct PlayerControls: View {
             if !player.isLive, (player.album?.items.count ?? 0) > 1 {
                 HStack {
                     control("backward.end.fill", label: "بخش قبلی") { player.previous() }
-                        .disabled(!player.hasPrevious)
+                        .inactive(!player.hasPrevious)
                     Spacer()
                     Text("بخش " + Format.fa(player.index + 1) + " از " + Format.fa(player.album?.items.count ?? 0))
                         .font(.vz(.caption2))
                         .foregroundStyle(.secondary)
                     Spacer()
                     control("forward.end.fill", label: "بخش بعدی") { player.next() }
-                        .disabled(!player.hasNext)
+                        .inactive(!player.hasNext)
                 }
                 .environment(\.layoutDirection, .leftToRight)
             }
         }
         .padding(.horizontal, 4)
         // Clear of the sheet's close button, which sits in the top corner.
-        .padding(.top, 28)
-        // Clear of the page dots on the right edge (leading in right-to-left).
-        .padding(.leading, 12)
-        .padding(.trailing, 4)
+        .padding(.top, 30)
+        // Clear of the page dots on the right edge (leading in right-to-left) and the close button.
+        .padding(.leading, 16)
+        .padding(.trailing, 14)
     }
 
     private var playButton: some View {
         Button {
-            Haptics.tap()
+            Haptics.transport()
             player.toggle()
         } label: {
             ZStack {
@@ -133,7 +185,7 @@ private struct PlayerControls: View {
     /// Transport controls are a universal sign and are never mirrored, as on iPhone.
     private func control(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button {
-            Haptics.tap()
+            Haptics.transport()
             action()
         } label: {
             Image(systemName: symbol)
@@ -147,7 +199,7 @@ private struct PlayerControls: View {
 
     private func skip(forward: Bool) -> some View {
         Button {
-            Haptics.tap()
+            Haptics.transport()
             player.skip(forward ? 15 : -15)
         } label: {
             ZStack {
@@ -168,12 +220,32 @@ private struct PlayerOptions: View {
     @EnvironmentObject private var nav: WatchNav
 
     var body: some View {
+        ScrollViewReader { proxy in
         List {
+            if player.isLive && !Demo.isOn {
+                // What is on air: what the system page does not say.
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        LiveBadge(compact: true)
+                        WatchLiveNow()
+                    }
+                }
+            }
+            if let source = player.source {
+                // The book or station page, as the tappable subtitle on iPhone.
+                Button {
+                    nav.showPlayer = false
+                    nav.pendingPage = source
+                } label: {
+                    Label(source.kind == .channel ? "صفحهٔ شبکه" : (source.kind == .home ? "صفحهٔ سریال" : "صفحهٔ کتاب"),
+                          systemImage: "arrow.up.forward.square")
+                }
+            }
             if let album = player.album, album.items.count > 1 {
-                Section("بخش‌ها") {
+                Section(header: WatchHeader(text: "بخش " + Format.fa(player.index + 1) + " از " + Format.fa(album.items.count))) {
                     ForEach(Array(album.items.enumerated()), id: \.offset) { index, track in
                         Button {
-                            Haptics.tap()
+                            Haptics.transport()
                             player.jump(to: index)
                         } label: {
                             HStack {
@@ -187,11 +259,12 @@ private struct PlayerOptions: View {
                                 }
                             }
                         }
+                        .id(index)
                     }
                 }
             }
             if !player.isLive {
-                Section("سرعت") {
+                Section(header: WatchHeader(text: "سرعت")) {
                     Picker("سرعت پخش", selection: Binding(get: { player.rate }, set: { player.setRate($0) })) {
                         ForEach(Player.speeds, id: \.self) { speed in
                             Text(Format.fa(String(format: "%g", speed)).replacingOccurrences(of: ".", with: "٫") + "×").tag(speed)
@@ -199,21 +272,25 @@ private struct PlayerOptions: View {
                     }
                 }
             }
-            Section("زمان‌سنج خواب") {
+            Section(header: WatchHeader(text: "زمان‌سنج خواب")) {
                 if let until = player.sleepAt {
+                    Button("۱۵ دقیقهٔ دیگر") {
+                        Haptics.success()
+                        player.extendSleep(by: 15)
+                    }
                     Button("لغو (" + Format.clockTime(until) + ")") { player.sleep(afterMinutes: nil) }
                 } else if player.sleepAtEndOfTrack {
                     Button("لغو (پایان همین بخش)") { player.sleep(afterMinutes: nil) }
                 } else {
                     if !player.isLive {
                         Button("پایان همین بخش") {
-                            Haptics.tap()
+                            Haptics.success()
                             player.sleepAtTrackEnd()
                         }
                     }
                     ForEach([15, 30, 45, 60], id: \.self) { minutes in
                         Button(Format.fa(minutes) + " دقیقه") {
-                            Haptics.tap()
+                            Haptics.success()
                             player.sleep(afterMinutes: minutes)
                         }
                     }
@@ -225,6 +302,8 @@ private struct PlayerOptions: View {
                     nav.showPlayer = false
                 }
             }
+        }
+        .onAppear { if player.index > 2 { proxy.scrollTo(player.index, anchor: .center) } }
         }
     }
 }

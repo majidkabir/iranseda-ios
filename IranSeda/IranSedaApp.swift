@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct IranSedaApp: App {
+    @UIApplicationDelegateAdaptor(SedaAppDelegate.self) private var appDelegate
     @StateObject private var player = Player.shared
     @StateObject private var downloads = DownloadStore.shared
     @StateObject private var library = Library.shared
@@ -23,6 +24,16 @@ struct IranSedaApp: App {
             if Player.shared.album != nil { Player.shared.toggle() }
             else if let item = Library.shared.recents.first(where: { $0.kind != .home }) { try await Playback.play(saved: item) }
         }
+        ControlActions.setPlaying = { play in
+            if play == Player.shared.isPlaying { return }
+            if Player.shared.album != nil { Player.shared.toggle() }
+            else if play, let item = Library.shared.recents.first(where: { $0.kind != .home }) { try await Playback.play(saved: item) }
+        }
+        ControlActions.playItem = { id in
+            let library = Library.shared
+            guard let item = (library.favorites + library.recents).first(where: { $0.id == id }) else { return }
+            if Player.shared.isOn(item) { Player.shared.toggle() } else { try await Playback.play(saved: item) }
+        }
         Task.detached(priority: .background) { await ImageStore.shared.prune() }
     }
 
@@ -35,7 +46,12 @@ struct IranSedaApp: App {
                 .id(boldText)
                 // VoiceOver reads every label with a Persian voice (iOS has no Persian interface language to infer it from).
                 .onAppear { UIApplication.shared.accessibilityLanguage = "fa-IR" }
+                // Navigation titles and system controls take the new text size too.
+                .onReceive(NotificationCenter.default.publisher(for: UIContentSizeCategory.didChangeNotification)) { _ in
+                    Typography.apply()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.boldTextStatusDidChangeNotification)) { _ in
+                    Typography.apply()
                     boldText = UIAccessibility.isBoldTextEnabled
                 }
                 .environmentObject(player)
@@ -85,6 +101,8 @@ final class AppNav: ObservableObject {
     @Published var tab: RootTab = .home
     /// A page to open in the current tab (from the player's "go to book").
     @Published var pendingPage: SavedItem?
+    /// A page to open once the player has finished closing (set by the player, then dismissed).
+    var afterPlayerCloses: SavedItem?
 }
 
 /// Opens `AppNav.pendingPage` in the tab that is showing.
@@ -125,7 +143,13 @@ struct RootView: View {
             .accessibilityAction(.magicTap) { if player.album != nil { player.toggle() } }
             // The player takes the whole screen and grows out of the mini player, as in Music and
             // Podcasts on iOS 26; swiping down or the chevron closes it.
-            .fullScreenCover(isPresented: $nav.showPlayer) {
+            .fullScreenCover(isPresented: $nav.showPlayer, onDismiss: {
+                // "Go to book" from the player: push once the cover is gone, not on a guessed delay.
+                if let page = nav.afterPlayerCloses {
+                    nav.afterPlayerCloses = nil
+                    nav.pendingPage = page
+                }
+            }) {
                 playerScreen
             }
             .task {
@@ -139,7 +163,7 @@ struct RootView: View {
             }
             .task {
                 if let config = try? await API.get(InitConfig.self, API.initPath) {
-                    hubs = config.Base.filter { $0.UrlType == "base" && !$0.tabs.isEmpty }
+                    hubs = config.Base.filter { $0.isCollection }
                 }
                 // Siri and Spotlight learn the station names for "Play <station> in Seda+".
                 SedaShortcuts.updateAppShortcutParameters()
@@ -157,13 +181,19 @@ struct RootView: View {
 
     static let accent = Color("AccentColor")
 
+    /// iOS 26.2+: one mini player in the tab bar's accessory. Before: one floating bar per tab.
+    static func zoomSourceID(_ tab: RootTab) -> String {
+        if #available(iOS 26.2, *) { return "player" }
+        return "player-\(tab)"
+    }
+
     private var playerScreen: some View {
         NowPlayingView()
             .font(.vz(.body))
             .environmentObject(nav)
             .tint(Self.accent)
             .accentColor(Self.accent)
-            .modifier(PlayerPresentation(namespace: playerZoom))
+            .modifier(PlayerPresentation(namespace: playerZoom, sourceID: Self.zoomSourceID(nav.tab)))
     }
 
     @ViewBuilder private var tabs: some View {
@@ -215,31 +245,27 @@ struct RootView: View {
         }
     }
 
-    /// Widget taps arrive as sedaplus://open?id=<saved item id>: play that item and show the player.
+    /// Widget taps arrive as sedaplus://open?id=<saved item id>. A tap on the widget's body opens
+    /// that item (its player if it is the one loaded, otherwise its page) and never starts sound
+    /// by itself: only the widget's play button does that.
     @MainActor private func open(_ url: URL) {
         guard url.scheme == WidgetSnapshot.scheme,
               let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value,
               let item = Library.shared.item(withID: id) else { return }
-        if item.kind == .home { nav.tab = .library; return }
-        Task {
-            do {
-                try await Playback.play(saved: item)
-                nav.showPlayer = true
-            } catch {
-                linkFailure = Format.message(for: error)
-            }
-        }
+        if player.isOn(item) { nav.showPlayer = true; return }
+        nav.pendingPage = item
     }
 
     private func page<Content: View>(_ tab: RootTab, @ViewBuilder _ content: () -> Content) -> some View {
         NavigationStack {
             content()
                 .modifier(PendingPageHost(tab: tab))
-                .modifier(SoftBottomEdge())
-                // Room under the last row, so nothing sits half under the mini player.
-                .contentMargins(.bottom, 16, for: .scrollContent)
         }
-            .modifier(LegacyMiniPlayer(namespace: playerZoom))
+        // On the stack, so pushed pages (Settings, a book, a station) get them too: a soft edge,
+        // and room under the last row so nothing rests under the mini player.
+        .modifier(SoftBottomEdge())
+        .contentMargins(.bottom, player.album == nil ? 16 : 72, for: .scrollContent)
+            .modifier(LegacyMiniPlayer(namespace: playerZoom, tab: tab))
     }
 
     /// Deep screens chosen by launch argument (`-screen channel`), with or without `-demo YES`.
@@ -297,12 +323,16 @@ private struct AccessoryMiniPlayer: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     var body: some View {
         MiniPlayer(style: .accessory, compact: placement == .inline, open: open)
+            // A light wash under the glass, so rows scrolling behind never read through the title.
+            .background(Capsule().fill(Color(.systemBackground).opacity(0.5)))
     }
 }
 
 /// Before iOS 26: the mini player as a floating bar above the tab bar of each page.
 private struct LegacyMiniPlayer: ViewModifier {
     let namespace: Namespace.ID
+    /// Each tab's bar is its own zoom source, so the player grows from the one in sight.
+    let tab: RootTab
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var nav: AppNav
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -315,7 +345,7 @@ private struct LegacyMiniPlayer: ViewModifier {
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if player.album != nil {
                         MiniPlayer(style: .floating) { nav.showPlayer = true }
-                            .modifier(ZoomSource(namespace: namespace))
+                            .modifier(ZoomSource(namespace: namespace, id: "player-\(tab)"))
                             .padding(.horizontal, 10)
                             .padding(.bottom, 6)
                             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
@@ -328,9 +358,10 @@ private struct LegacyMiniPlayer: ViewModifier {
 
 private struct ZoomSource: ViewModifier {
     let namespace: Namespace.ID
+    let id: String
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
-            content.matchedTransitionSource(id: "player", in: namespace)
+            content.matchedTransitionSource(id: id, in: namespace)
         } else {
             content
         }
@@ -340,12 +371,26 @@ private struct ZoomSource: ViewModifier {
 /// The player grows out of the mini player.
 private struct PlayerPresentation: ViewModifier {
     let namespace: Namespace.ID
+    let sourceID: String
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
             content
-                .navigationTransition(.zoom(sourceID: "player", in: namespace))
+                .navigationTransition(.zoom(sourceID: sourceID, in: namespace))
         } else {
             content
+        }
+    }
+}
+
+/// Wakes for downloads that finished while the app was closed, so they are saved and listed.
+final class SedaAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        guard identifier == DownloadStore.sessionID else { completionHandler(); return }
+        Task { @MainActor in
+            DownloadStore.backgroundCompletion = completionHandler
+            _ = DownloadStore.shared
+            _ = DownloadStore.session
         }
     }
 }
