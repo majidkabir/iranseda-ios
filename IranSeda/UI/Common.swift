@@ -54,7 +54,11 @@ enum Theme {
     #if os(iOS)
     static let live = Color(UIColor { $0.userInterfaceStyle == .dark ? .systemRed : UIColor(red: 0.84, green: 0.0, blue: 0.08, alpha: 1) })
     /// Secondary text that keeps 4.5:1 on grouped backgrounds in light mode (systemGray is about 3.3:1).
-    static let secondaryText = Color(UIColor { $0.userInterfaceStyle == .dark ? .secondaryLabel : UIColor(red: 0.424, green: 0.424, blue: 0.439, alpha: 1) })
+    static let secondaryText = Color(UIColor { traits in
+        // Increase Contrast: nearly full-strength text.
+        if traits.accessibilityContrast == .high { return UIColor.label.withAlphaComponent(0.85) }
+        return traits.userInterfaceStyle == .dark ? .secondaryLabel : UIColor(red: 0.424, green: 0.424, blue: 0.439, alpha: 1)
+    })
     /// Behind white text: deep enough for 4.5:1 in both modes.
     static let liveFill = Color(red: 0.80, green: 0.0, blue: 0.08)
     #else
@@ -66,11 +70,13 @@ enum Theme {
 /// Haptics for moments that matter only. Ordinary taps stay silent, as in Music and Podcasts;
 /// `tap()` is kept as a no-op so call sites read as intent without buzzing.
 enum Haptics {
-    static func tap() {}
     #if os(watchOS)
+    /// On the wrist a tap is felt: there is no other sign a button was pressed.
+    static func tap() { WKInterfaceDevice.current().play(.click) }
     static func success() { WKInterfaceDevice.current().play(.success) }
     static func selection() { WKInterfaceDevice.current().play(.click) }
     #else
+    static func tap() {}
     static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
     static func selection() { UISelectionFeedbackGenerator().selectionChanged() }
     #endif
@@ -183,8 +189,10 @@ struct Loader<T, Content: View>: View {
 
     @ViewBuilder private var waiting: some View {
         if let failure {
+            // Network trouble says so; anything else is "something went wrong".
+            let network = failure.contains("اینترنت") || failure.contains("سرور") || failure.contains("اتصال")
             ContentUnavailableView {
-                Label("اتصال برقرار نشد", systemImage: "wifi.exclamationmark")
+                Label(network ? "اتصال برقرار نشد" : "مشکلی پیش آمد", systemImage: network ? "wifi.exclamationmark" : "exclamationmark.triangle")
             } description: {
                 Text(failure)
             } actions: {
@@ -242,7 +250,13 @@ struct AsyncButton<Label: View>: View {
             Haptics.tap()
             busy = true
             Task {
+                // A slow start (a live stream can take seconds) is announced to VoiceOver.
+                let announce = Task {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    if !Task.isCancelled { AccessibilityNotification.Announcement("در حال اتصال…").post() }
+                }
                 do { try await action() } catch { failure = Format.message(for: error) }
+                announce.cancel()
                 busy = false
             }
         } label: {
@@ -437,5 +451,23 @@ struct LiveBadge: View {
         .background { if filled { Capsule().fill(Theme.liveFill) } }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("پخش زنده")
+    }
+}
+
+extension SavedItem {
+    /// The placeholder symbol for this item's kind of content, so a podcast or a song does not
+    /// borrow the audiobook's headphones (colour follows the symbol, as everywhere else).
+    var artSymbol: String {
+        switch kind {
+        case .channel: return "dot.radiowaves.left.and.right"
+        case .home: return "rectangle.stack.fill"
+        case .detail, .play:
+            let text = subtitle + " " + title
+            if text.contains("پادکست") { return "mic.fill" }
+            if text.contains("موسیقی") || text.contains("آهنگ") { return "music.note" }
+            if text.contains("کودک") || text.contains("قصه") { return "teddybear.fill" }
+            if text.contains("سخنرانی") { return "person.wave.2.fill" }
+            return "headphones"
+        }
     }
 }

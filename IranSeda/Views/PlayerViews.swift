@@ -30,7 +30,8 @@ struct MiniPlayer: View {
                         } else if player.isLive {
                             LiveBadge(compact: true)
                         } else if !typeSize.isAccessibilitySize {
-                            Text(player.subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                            // .secondary is vibrant on the accessory's glass.
+                            Text(player.subtitle).font(.vz(.caption)).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 0)
@@ -40,11 +41,11 @@ struct MiniPlayer: View {
             .buttonStyle(.plain)
             .accessibilityLabel("پخش‌کننده: \(Format.dropLiveTag(player.title))")
             .accessibilityHint("پخش‌کننده را باز می‌کند")
-            .accessibilityAction(named: "۱۵ ثانیه عقب") { player.skip(-15) }
+            .accessibilityAction(named: "۱۵ ثانیه عقب") { if !player.isLive { player.skip(-15) } }
             .accessibilityShowsLargeContentViewer {
                 Label(Format.dropLiveTag(player.title), systemImage: player.isLive ? "dot.radiowaves.left.and.right" : "headphones")
             }
-            .accessibilityAction(named: "۱۵ ثانیه جلو") { player.skip(15) }
+            .accessibilityAction(named: "۱۵ ثانیه جلو") { if !player.isLive { player.skip(15) } }
 
             // Play and skip read left to right, as in the full player: ⏯ then ↻۱۵.
             HStack(spacing: 10) {
@@ -308,7 +309,10 @@ struct NowPlayingView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(player.source == nil)
+            // With nothing to open, a plain heading (VoiceOver would otherwise say "dimmed" in English).
+            .allowsHitTesting(player.source != nil)
+            .accessibilityRemoveTraits(player.source == nil ? .isButton : [])
+            .accessibilityAddTraits(.isHeader)
             .accessibilityHint(player.source == nil ? "" : "صفحهٔ آن را باز می‌کند")
 
             if let source = player.source {
@@ -334,7 +338,9 @@ struct NowPlayingView: View {
                      })
             .accessibilityElement()
             .accessibilityLabel("موقعیت پخش")
-            .accessibilityValue(Format.spoken(shown) + " از " + Format.spoken(player.duration))
+            .accessibilityValue(Format.spoken(shown) + " از " + Format.spoken(player.duration)
+                                + ((player.album?.items.count ?? 0) > 1 ? "، بخش " + Format.fa(player.index + 1) + " از " + Format.fa(player.album?.items.count ?? 0) : "")
+                                + "، " + Format.spoken(max(player.duration - shown, 0)) + " مانده")
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment: player.skip(15)
@@ -359,6 +365,8 @@ struct NowPlayingView: View {
             }
             .font(.vz(.footnote, .medium))
             .foregroundStyle(.primary.opacity(0.7))
+            // Already in the scrubber's spoken value.
+            .accessibilityHidden(true)
         }
         // The timeline runs left to right like the transport row, the lock screen and CarPlay:
         // ↺۱۵ moves the knob left, ↻۱۵ moves it right.
@@ -612,7 +620,7 @@ private struct LiveNowNext: View {
             }
             if let now, next == nil {
                 // On air now, with no "next" in the schedule: say since when.
-                Text(Format.dropLiveTag(now.programname) + "، از " + Format.time(epochMs: now.start))
+                Text("از ساعت " + Format.time(epochMs: now.start))
                     .font(.vz(.subheadline))
                     .foregroundStyle(.primary.opacity(0.75))
                     .multilineTextAlignment(.center)
@@ -743,7 +751,7 @@ private struct QueueView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityAddTraits(current ? .isSelected : [])
+                        .accessibilityValue(current ? (player.isPlaying ? "در حال پخش" : "متوقف") : Format.spoken((Double(track.duration) ?? 0) / 1000))
                     }
                 }
             }
@@ -851,13 +859,10 @@ private struct Scrubber: View {
                         onDrag(min(max(startValue + delta, 0), total))
                     }
                     .onEnded { drag in
+                        // Drag only, as in Music and Podcasts: brushing the bar never loses your place.
                         let delta = Double(drag.translation.width / max(geo.size.width, 1)) * total
-                        // A plain tap jumps to that point.
-                        let target = abs(drag.translation.width) < 2
-                            ? Double(drag.location.x / max(geo.size.width, 1)) * total
-                            : startValue + delta
                         dragging = false
-                        onEnd(min(max(target, 0), total))
+                        onEnd(min(max(startValue + delta, 0), total))
                     }
             )
             .animation(.spring(duration: 0.25), value: dragging)

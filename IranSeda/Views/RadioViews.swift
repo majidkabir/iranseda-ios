@@ -74,7 +74,7 @@ struct StationRow: View {
         let on = player.isOn(channel: channel.id)
         let big = typeSize.isAccessibilitySize
         // At the largest text sizes the name gets the full width: no logo, and (i) goes below.
-        let outer = big ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        let outer = AnyLayout(HStackLayout(spacing: 12))
         outer {
             AsyncButton {
                 if on { player.toggle() } else { try await Playback.playLive(channel) }
@@ -108,6 +108,8 @@ struct StationRow: View {
             .accessibilityAction(named: "صفحهٔ شبکه", openPage)
 
             // The station page (schedule, programmes, archive), in sight: a quiet grey (i).
+            // At the largest text sizes it steps aside (still in the menu, swipe and VoiceOver actions).
+            if !big {
             Button(action: openPage) {
                 Image(systemName: "info.circle")
                     .font(.title3)
@@ -118,6 +120,7 @@ struct StationRow: View {
             .buttonStyle(.borderless)
             .tint(Theme.secondaryText)
             .accessibilityLabel("صفحهٔ " + channel.title)
+            }
         }
         .frame(minHeight: 52)
         .hoverEffect(.highlight)

@@ -28,7 +28,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         favorites.emptyViewTitleVariants = ["هنوز چیزی اضافه نکرده‌اید"]
         let recents = CPListTemplate(title: "تاریخچه", sections: [savedSection(Library.shared.recents)])
         recents.tabImage = UIImage(systemName: "clock")
-        recents.emptyViewTitleVariants = ["هنوز چیزی گوش نکرده‌اید"]
+        recents.emptyViewTitleVariants = ["هنوز چیزی نشنیده‌اید"]
 
         let tabs = CPTabBarTemplate(templates: [favorites, stations, recents])
         _ = try? await interfaceController?.setRootTemplate(tabs, animated: false)

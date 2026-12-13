@@ -459,8 +459,9 @@ final class Player: ObservableObject {
         center.skipForwardCommand.isEnabled = !isLive
         center.skipBackwardCommand.isEnabled = !isLive
         center.changePlaybackPositionCommand.isEnabled = !isLive
-        center.nextTrackCommand.isEnabled = hasNext
-        center.previousTrackCommand.isEnabled = hasPrevious
+        // As in Podcasts: the lock screen and AirPods skip ±15 s rather than jumping a whole part.
+        center.nextTrackCommand.isEnabled = false
+        center.previousTrackCommand.isEnabled = false
         center.changePlaybackRateCommand.isEnabled = !isLive
         center.pauseCommand.isEnabled = !isLive
         center.stopCommand.isEnabled = isLive
@@ -553,12 +554,25 @@ final class Player: ObservableObject {
 
     /// The cover for the lock screen, Control Center, CarPlay and the watch's own Now Playing.
     private func loadArtwork(_ link: String) {
-        guard !Demo.isOn, let url = API.resolve(link) else { return }
+        guard !Demo.isOn else { return }
         Task { [weak self] in
-            guard let image = await ImageStore.shared.image(for: url) else { return }
+            var image: UIImage?
+            if let url = API.resolve(link) { image = await ImageStore.shared.image(for: url) }
+            // No cover: the app's own girih tile, rather than a blank grey square on the lock screen.
+            if image == nil { image = self?.placeholderArt() }
+            guard let image else { return }
             self?.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             self?.updateNowPlaying()
         }
+    }
+
+    private func placeholderArt() -> UIImage? {
+        let tile = Artwork(link: "", title: album?.displayTitle ?? "",
+                           symbol: isLive ? "dot.radiowaves.left.and.right" : "headphones")
+            .frame(width: 600, height: 600)
+        let renderer = ImageRenderer(content: tile)
+        renderer.scale = 1
+        return renderer.uiImage
     }
 }
 
@@ -581,7 +595,13 @@ enum Playback {
             guard let channel = list.channels.first(where: { $0.id == item.ref }) else { throw API.Failure.empty }
             try await playLive(channel)
         case .detail, .play:
-            try await play(link: item.url, source: item)
+            // Go on with the part you were in (finished books start again at the first real part).
+            let detail = try await API.get(PlayerDetail.self, item.url)
+            guard !detail.items.isEmpty else { throw API.Failure.empty }
+            let first = detail.items.count > 1 && detail.items[0].name.contains("نمونه") ? 1 : 0
+            let finished = (Player.progress(for: item) ?? 0) >= 0.99
+            let resume = Player.resumeIndex(for: item).flatMap { detail.items.indices.contains($0) ? $0 : nil }
+            Player.shared.play(detail, at: finished ? first : (resume ?? first), source: item)
         case .home:
             throw API.Failure.empty   // a series has no single thing to play
         }

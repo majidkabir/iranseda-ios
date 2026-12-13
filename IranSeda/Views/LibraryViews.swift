@@ -63,7 +63,8 @@ struct LibraryView: View {
             }
             if part == .recents && !library.recents.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("پاک کردن") { confirmClear = true }
+                    Button("پاک کردن", role: .destructive) { confirmClear = true }
+                        .tint(Theme.live)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -151,7 +152,7 @@ struct LibraryView: View {
     @ViewBuilder private var recents: some View {
         if library.recents.isEmpty {
             ContentUnavailableView("هنوز چیزی نشنیده‌اید", systemImage: "clock",
-                                   description: Text("هر چه پخش کنید اینجا می‌ماند تا از همان‌جا ادامه دهید."))
+                                   description: Text("هرچه پخش کنید اینجا می‌ماند تا از همان‌جا ادامه دهید."))
         } else {
             List {
                 Section {
@@ -216,7 +217,7 @@ struct LibraryView: View {
                 }
                 Section {
                 } footer: {
-                    Text(Format.fa(downloads.items.count) + " بخش، " + Format.bytes(downloads.totalBytes))
+                    Text(Format.fa(downloads.items.count) + " فایل، " + Format.bytes(downloads.totalBytes))
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
@@ -330,7 +331,7 @@ private struct SavedRow: View {
 
     private var rowContent: some View {
         HStack(spacing: 12) {
-            Artwork(link: item.image, title: "", symbol: Self.symbol(item.kind), fit: item.kind == .channel)
+            Artwork(link: item.image, title: "", symbol: item.artSymbol, fit: item.kind == .channel)
                 .frame(width: 48, height: 48)
                 .clipShape(item.kind == .channel ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10)))
             VStack(alignment: .leading, spacing: 2) {
@@ -393,7 +394,7 @@ private struct HistoryRow: View {
     /// The row every Library list shares: picture first, title and details, then the play state.
     private func content(done: Double?, meta: String) -> some View {
         HStack(spacing: 12) {
-            Artwork(link: item.image, title: "", symbol: SavedRow.symbol(item.kind), fit: item.kind == .channel)
+            Artwork(link: item.image, title: "", symbol: item.artSymbol, fit: item.kind == .channel)
                 .frame(width: 48, height: 48)
                 .clipShape(item.kind == .channel ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10)))
             VStack(alignment: .leading, spacing: 3) {
@@ -432,10 +433,14 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("پخش") {
+            Section {
                 Picker("سرعت پخش", selection: Binding(get: { player.rate }, set: { player.setRate($0) })) {
                     ForEach(Player.speeds, id: \.self) { Text(NowPlayingView.speedLabel($0)).tag($0) }
                 }
+            } header: {
+                Text("پخش")
+            } footer: {
+                Text("همان سرعتی است که در پخش‌کننده تنظیم می‌شود.")
             }
 
             Section {
@@ -470,13 +475,13 @@ struct SettingsView: View {
                         .disabled(downloads.items.isEmpty)
                     Button("پاک کردن تاریخچهٔ شنیدن", role: .destructive) { confirmHistory = true }
                         .disabled(library.recents.isEmpty)
-                    Button("پاک کردن جای ادامهٔ پخش", role: .destructive) { confirmPositions = true }
+                    Button("پاک کردن محل توقف پخش", role: .destructive) { confirmPositions = true }
                 }
                 .foregroundStyle(Theme.live)
             } header: {
                 Text("پاک کردن داده‌ها")
             } footer: {
-                Text("علاقه‌مندی‌ها، تاریخچه و جای ادامهٔ پخش از راه iCloud میان آیفون، آی‌پد و اپل واچ شما همگام می‌شوند. دانلودها فقط روی همین دستگاه‌اند.")
+                Text("علاقه‌مندی‌ها، تاریخچه و محل توقف پخش از راه iCloud میان آیفون، آی‌پد و اپل واچ شما همگام می‌شوند. دانلودها فقط روی همین دستگاه‌اند.")
             }
 
             Section {
@@ -506,7 +511,7 @@ struct SettingsView: View {
             Button("پاک کردن", role: .destructive) { library.clearRecents() }
             Button("انصراف", role: .cancel) {}
         }
-        .confirmationDialog("جای ادامهٔ همهٔ کتاب‌ها و برنامه‌ها پاک شود؟", isPresented: $confirmPositions, titleVisibility: .visible) {
+        .confirmationDialog("محل توقف همهٔ کتاب‌ها و برنامه‌ها پاک شود؟", isPresented: $confirmPositions, titleVisibility: .visible) {
             Button("پاک کردن", role: .destructive) {
                 Player.clearResumePositions()
                 Haptics.success()

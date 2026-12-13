@@ -16,8 +16,9 @@ enum Typography {
             UISegmentedControl.appearance().setTitleTextAttributes([.font: metrics.scaledFont(for: normal)], for: .normal)
             UISegmentedControl.appearance().setTitleTextAttributes([.font: metrics.scaledFont(for: selected)], for: .selected)
         }
-        if let tab = UIFont(name: "Vazirmatn-Medium", size: 10) {
+        if let tab = UIFont(name: "Vazirmatn-SemiBold", size: 11) {
             UITabBarItem.appearance().setTitleTextAttributes([.font: tab], for: .normal)
+            UITabBarItem.appearance().setTitleTextAttributes([.font: tab], for: .selected)
         }
         if let field = UIFont(name: "Vazirmatn-Regular", size: 17) {
             UISearchTextField.appearance().font = UIFontMetrics(forTextStyle: .body).scaledFont(for: field)
@@ -181,10 +182,8 @@ struct FavoriteButton: View {
                 .symbolEffect(.bounce, value: on)
         }
         .sensoryFeedback(.impact(weight: .light), trigger: on)
-        // VoiceOver hears the state ("selected"); the hint says what a tap does.
-        .accessibilityLabel("علاقه‌مندی")
-        .accessibilityAddTraits(on ? [.isToggle, .isSelected] : .isToggle)
-        .accessibilityHint(on ? "از علاقه‌مندی‌ها برداشته می‌شود" : "به علاقه‌مندی‌ها افزوده می‌شود")
+        // State in Persian words: traits like "selected" are spoken in English (iOS has no Persian).
+        .accessibilityLabel(on ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها")
     }
 }
 
@@ -208,7 +207,8 @@ struct VoiceLine: View {
                         .font(.vz(.caption))
                         .foregroundStyle(Theme.secondaryText)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        // Full names for VoiceOver, not the shortened card line.
+                        .accessibilityLabel(line)
                         .transition(.opacity)
                 } else if reserveSpace {
                     Text(" ").font(.vz(.caption)).accessibilityHidden(true)

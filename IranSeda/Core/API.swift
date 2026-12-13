@@ -75,7 +75,9 @@ enum API {
 
     private static let joins: [(String, String)] = [
         // word + plural / comparative suffix
-        // ("تر" / "ترین" are left alone: "شعر تر" is two words.)
+        // "ترین" always joins; "تر" only before "از" ("شفاف تر از"), since "شعر تر" alone is two words.
+        ("(\\p{Arabic}{2,}) (ترین)(?=$|[^\\p{Arabic}])", "$1\u{200C}$2"),
+        ("(\\p{Arabic}{2,}) (تر)(?= از )", "$1\u{200C}$2"),
         ("(\\p{Arabic}) (ها|های|هایی|هایم|هایت|هایش|هایمان|هایتان|هایشان)(?=$|[^\\p{Arabic}])", "$1\u{200C}$2"),
         // compound halves written apart: دسته بندی، سرمایه گذاری، حسن زاده، احمدی نژاد
         ("(\\p{Arabic}) (بندی|بندها|گذاری|گذار|نژاد|زاده|پذیر|ناپذیر|پذیری)(?=$|[^\\p{Arabic}])", "$1\u{200C}$2"),

@@ -97,12 +97,15 @@ struct DetailView: View {
                         player.play(detail, at: finished ? start : (resumeAt ?? start), source: saved)
                     }
                 } label: {
-                    Label(on ? (player.isPlaying ? "مکث" : "ادامه") : (resumeAt != nil && !finished ? "ادامه" : "پخش"),
-                          systemImage: on && player.isPlaying ? "pause.fill" : "play.fill")
+                    // While it plays, the page's button states that (with a moving waveform); a tap still pauses.
+                    Label(on ? (player.isPlaying ? "در حال پخش" : "ادامه") : (resumeAt != nil && !finished ? "ادامه" : "پخش"),
+                          systemImage: on && player.isPlaying ? "waveform" : "play.fill")
                         .labelStyle(.titleAndIcon)
+                        .symbolEffect(.variableColor.iterative, isActive: on && player.isPlaying)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(ProminentButtonStyle())
+                .accessibilityLabel(on && player.isPlaying ? "مکث" : (on || (resumeAt != nil && !finished) ? "ادامه" : "پخش"))
                 .accessibilityAddTraits(.startsMediaSession)
                 .disabled(detail.items.isEmpty)
                 .contextMenu {
@@ -366,25 +369,31 @@ private struct LatestEpisodes: View {
 
     var body: some View {
         if let first = rows.first, !first.link.isEmpty {
-            // The series' one obvious action, right under its introduction: play the newest (or first) episode.
+            // The series' one obvious action, right under its introduction: go on with an episode you
+            // started, otherwise play the newest (or first) one.
+            let started = rows.first { row in
+                let item = SavedItem(kind: row.play ? .play : .detail, url: row.link, title: row.title, subtitle: seriesName, image: "")
+                return (Player.progress(for: item) ?? 0) > 0 && (Player.progress(for: item) ?? 0) < 0.99
+            }
+            let target = started ?? first
             Section {
                 AsyncButton {
-                    let saved = SavedItem(kind: first.play ? .play : .detail, url: first.link, title: first.title, subtitle: seriesName, image: "")
-                    try await Playback.play(link: first.link, source: saved)
+                    let saved = SavedItem(kind: target.play ? .play : .detail, url: target.link, title: target.title, subtitle: seriesName, image: "")
+                    try await Playback.play(saved: saved)
                 } label: {
                     // Says what it does; which episode is named in the line under it.
-                    Label(tab.type == "1" ? "پخش تازه‌ترین قسمت" : "شروع شنیدن", systemImage: "play.fill")
+                    Label(started != nil ? "ادامهٔ شنیدن" : (tab.type == "1" ? "پخش تازه‌ترین قسمت" : "شروع شنیدن"), systemImage: "play.fill")
                         .labelStyle(.titleAndIcon)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(ProminentButtonStyle())
-                .accessibilityValue(first.title)
+                .accessibilityValue(target.title)
                 .accessibilityAddTraits(.startsMediaSession)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                Text((tab.type == "1" ? "تازه‌ترین قسمت: «" : "نخستین قسمت: «") + first.title + "»")
+                Text((started != nil ? "نیمه‌کاره: «" : (tab.type == "1" ? "تازه‌ترین قسمت: «" : "نخستین قسمت: «")) + target.title + "»")
                     .font(.vz(.footnote))
                     .foregroundStyle(Theme.secondaryText)
                     .lineLimit(1)

@@ -162,14 +162,14 @@ private struct StationRow: View {
         }
         .swipeActions(edge: .trailing) {
             Button { openPage() } label: { Label("صفحهٔ شبکه", systemImage: "info.circle") }
-                .tint(.blue)
+                .tint(Theme.accentFill)
             Button {
                 Haptics.tap()
                 library.toggleFavorite(saved)
             } label: {
                 Label(library.isFavorite(saved) ? "برداشتن" : "افزودن", systemImage: library.isFavorite(saved) ? "heart.slash" : "heart")
             }
-            .tint(.pink)
+            .tint(.red)
             .accessibilityLabel(library.isFavorite(saved) ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها")
         }
         .accessibilityHint(on ? "پخش‌کننده را باز می‌کند" : "پخش زنده را شروع می‌کند")
@@ -689,6 +689,9 @@ private struct WatchTrackRow: View {
             }
         }
         .swipeActions(edge: .trailing) {
+            if downloads.fraction(for: track) != nil {
+                Button(role: .destructive) { downloads.cancel(track) } label: { Label("لغو دانلود", systemImage: "stop.circle") }
+            }
             if downloads.canDownload(track) && !downloads.isDownloaded(track) && downloads.fraction(for: track) == nil {
                 Button {
                     Haptics.tap()
@@ -712,11 +715,13 @@ private struct WatchTrackRow: View {
     @ViewBuilder private var status: some View {
         if downloads.isDownloaded(track) {
             Image(systemName: "checkmark.circle.fill").font(.vz(.caption)).foregroundStyle(.green)
-                .accessibilityLabel("دانلود شده")
+                .accessibilityLabel("دانلودشده")
         } else if let fraction = downloads.fraction(for: track) {
             ProgressView(value: fraction)
                 .progressViewStyle(.circular)
                 .frame(width: 18, height: 18)
+                .accessibilityLabel("در حال دانلود")
+                .accessibilityValue(Format.fa(Int(fraction * 100)) + " درصد")
         }
     }
 }
@@ -907,7 +912,7 @@ struct SavedScreen: View {
         let items = part == .favorites ? library.favorites : library.recents
         Group {
             if items.isEmpty {
-                ContentUnavailableView(part == .favorites ? "هنوز چیزی اضافه نکرده‌اید" : "هنوز چیزی گوش نکرده‌اید",
+                ContentUnavailableView(part == .favorites ? "هنوز چیزی اضافه نکرده‌اید" : "هنوز چیزی نشنیده‌اید",
                                        systemImage: part == .favorites ? "heart" : "clock")
             } else {
                 List {
@@ -961,7 +966,7 @@ struct DownloadsScreen: View {
                             for item in offsets.map({ downloads.items[$0] }) { downloads.delete(item) }
                         }
                     } footer: {
-                        Text(Format.fa(downloads.items.count) + " بخش، " + Format.bytes(downloads.totalBytes))
+                        Text(Format.fa(downloads.items.count) + " فایل، " + Format.bytes(downloads.totalBytes))
                     }
                 }
             }
@@ -1012,7 +1017,7 @@ struct WatchSettings: View {
                 }
             }
             Section {
-                Text("برنامه‌ای غیررسمی برای شنیدن ایران‌صدا. علاقه‌مندی‌ها، تاریخچه و جای ادامهٔ پخش از راه iCloud با آیفون همگام می‌شوند؛ دانلودها فقط روی همین ساعت‌اند.")
+                Text("برنامه‌ای غیررسمی برای شنیدن ایران‌صدا. علاقه‌مندی‌ها، تاریخچه و محل توقف پخش از راه iCloud با آیفون همگام می‌شوند؛ دانلودها فقط روی همین ساعت‌اند.")
                     .font(.vz(.caption2))
                     .foregroundStyle(.secondary)
                     .listRowBackground(Color.clear)

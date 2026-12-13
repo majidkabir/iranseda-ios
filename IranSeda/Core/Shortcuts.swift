@@ -41,7 +41,7 @@ enum ShortcutFailure: Error, CustomLocalizedStringResourceConvertible {
     case nothingYet, noStation
     var localizedStringResource: LocalizedStringResource {
         switch self {
-        case .nothingYet: return "هنوز چیزی گوش نکرده‌اید."
+        case .nothingYet: return "هنوز چیزی نشنیده‌اید."
         case .noStation: return "این شبکه پیدا نشد."
         }
     }

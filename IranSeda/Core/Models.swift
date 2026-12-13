@@ -351,13 +351,14 @@ enum Format {
             case .timedOut:
                 return "سرور ایران‌صدا جواب نداد. کمی بعد دوباره امتحان کنید."
             case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
-                return "به سرور ایران‌صدا وصل نشدیم."
+                return "اتصال به سرور ایران‌صدا برقرار نشد."
             default:
                 return "اتصال برقرار نشد."
             }
         }
         if error is DecodingError { return "پاسخ سرور قابل خواندن نبود." }
-        return error.localizedDescription
+        // The system's own text is English (iOS has no Persian): a Persian sentence instead.
+        return "خطایی پیش آمد؛ دوباره امتحان کنید."
     }
 
     /// Server titles of live programmes end in "(زنده)"; the screen already says it is live.

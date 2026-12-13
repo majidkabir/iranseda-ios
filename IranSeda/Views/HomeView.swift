@@ -169,7 +169,7 @@ struct SavedCard: View {
                 AsyncButton {
                     if item.kind == .home { openPage() } else { try await play(on: on) }
                 } label: {
-                    Artwork(link: item.image, title: "", symbol: item.kind == .home ? "rectangle.stack.fill" : "headphones")
+                    Artwork(link: item.image, title: "", symbol: item.artSymbol)
                         .frame(width: size, height: size)
                         .overlay {
                             LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .center, endPoint: .bottom)
@@ -281,8 +281,9 @@ private struct StationBubble: View {
                         // On air: a ring that breathes while the station plays.
                         OnAirRing(active: on, playing: on && player.isPlaying)
                     }
-                    .overlay(alignment: .bottomTrailing) {
+                    .overlay(alignment: .bottomLeading) {
                         // A play badge on every station says "tap plays"; it turns into the waveform when on.
+                        // Same corner as the continue cards' play disc.
                         if !on {
                             Image(systemName: "play.fill")
                                 .font(.system(size: 9, weight: .bold))
@@ -290,7 +291,7 @@ private struct StationBubble: View {
                                 .frame(width: 22, height: 22)
                                 .background(Theme.accentFill, in: Circle())
                                 .overlay(Circle().strokeBorder(Color(.systemGroupedBackground), lineWidth: 2))
-                                .offset(x: -4, y: -4)
+                                .offset(x: 4, y: -4)
                         } else {
                             Image(systemName: player.isPlaying ? "waveform" : "play.fill")
                                 .font(.vz(.caption2, .bold))
@@ -480,11 +481,13 @@ struct HubView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityValue(on ? "انتخاب‌شده" : "")
                 }
             }
             .padding(.horizontal, Theme.gutter)
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(hub.title)
     }
 }
 
@@ -707,9 +710,7 @@ private struct BoxLink<Label: View>: View {
                 }
             }
         }
-        .accessibilityAction(named: library.isFavorite(box.saved ?? SavedItem(kind: .detail, url: "", title: "")) ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها") {
-            if let saved = box.saved { library.toggleFavorite(saved) }
-        }
+        .modifier(FavoriteAction(item: box.saved))
     }
 }
 
@@ -763,7 +764,7 @@ private struct BoxRow: View {
                 VoiceLine(urlType: box.URLType, link: box.URL)
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.forward").font(.vz(.caption, .bold)).foregroundStyle(.tertiary)
+            Image(systemName: "chevron.forward").font(.vz(.caption, .bold)).foregroundStyle(Theme.secondaryText)
                 .accessibilityHidden(true)
         }
         .padding(.vertical, 8)
@@ -777,6 +778,21 @@ struct SoftBottomEdge: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {
             content.scrollEdgeEffectStyle(.soft, for: .bottom)
+        } else {
+            content
+        }
+    }
+}
+
+/// A "favourite" VoiceOver action, only where there is something to favourite.
+private struct FavoriteAction: ViewModifier {
+    let item: SavedItem?
+    @EnvironmentObject private var library: Library
+    func body(content: Content) -> some View {
+        if let item {
+            content.accessibilityAction(named: library.isFavorite(item) ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها") {
+                library.toggleFavorite(item)
+            }
         } else {
             content
         }

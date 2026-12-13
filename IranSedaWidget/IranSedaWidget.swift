@@ -64,7 +64,7 @@ struct SedaWidgetView: View {
                 .font(.vz(.title3, .semibold))
         }
         .widgetURL(lockEntry?.url)
-        .accessibilityLabel(lockEntry.map { ($0.isStation ? "پخش زنده " : "ادامهٔ ") + "«" + $0.title + "»" } ?? "صدا پلاس، چیزی در حال پخش نیست")
+        .accessibilityLabel(lockEntry.map { ($0.isStation ? "پخش زنده " : "ادامهٔ ") + "«" + $0.title + "»" } ?? "\u{2068}Seda+\u{2069}، چیزی در حال پخش نیست")
     }
 
     private var rectangular: some View {

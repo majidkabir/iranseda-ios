@@ -12,7 +12,12 @@ struct IranSedaApp: App {
         Typography.apply()
         // Control Center, Lock Screen and widget buttons land here.
         ControlActions.resume = {
-            if let item = Library.shared.recents.first(where: { $0.kind != .home }) { try await Playback.play(saved: item) }
+            // Something already loaded: carry on with it rather than reloading.
+            if Player.shared.album != nil {
+                if !Player.shared.isPlaying { Player.shared.toggle() }
+            } else if let item = Library.shared.recents.first(where: { $0.kind != .home }) {
+                try await Playback.play(saved: item)
+            }
         }
         ControlActions.toggle = {
             if Player.shared.album != nil { Player.shared.toggle() }
