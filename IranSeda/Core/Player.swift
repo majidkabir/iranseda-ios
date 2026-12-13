@@ -181,7 +181,8 @@ final class Player: ObservableObject {
         followLiveSchedule()
     }
 
-    private func start(index newIndex: Int) {
+    /// Loads a part and plays it; with `autoplay` false it waits, ready, at the part's start.
+    private func start(index newIndex: Int, autoplay: Bool = true) {
         guard let album, album.items.indices.contains(newIndex) else { return }
         saveResume()
         index = newIndex
@@ -210,7 +211,12 @@ final class Player: ObservableObject {
             av.seek(to: CMTime(seconds: resume, preferredTimescale: 600))
             position = resume
         }
-        resume()
+        if autoplay {
+            resume()
+        } else {
+            isPlaying = false
+            updateNowPlaying()
+        }
     }
 
     private func resume() {
@@ -325,9 +331,8 @@ final class Player: ObservableObject {
         if sleepAtEndOfTrack {
             sleepAtEndOfTrack = false
             if hasNext {
-                // Stop at the start of the next file, so it begins there next time.
-                start(index: index + 1)
-                pause()
+                // Stop at the start of the next file, so it begins there next time (without a blip of sound).
+                start(index: index + 1, autoplay: false)
                 saveTrackIndex()
             } else {
                 isPlaying = false
@@ -542,8 +547,10 @@ final class Player: ObservableObject {
         center.nextTrackCommand.isEnabled = isLive
         center.previousTrackCommand.isEnabled = isLive
         center.changePlaybackRateCommand.isEnabled = !isLive
-        // Live can be paused too ("Siri, pause", car buttons): pausing stops, play reconnects.
-        center.pauseCommand.isEnabled = true
+        // Live shows stop on the lock screen, as in the app. "Siri, pause", car buttons and AirPods
+        // still work through toggle play/pause and stop, which are always on.
+        center.pauseCommand.isEnabled = !isLive
+        center.togglePlayPauseCommand.isEnabled = true
         center.stopCommand.isEnabled = isLive
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,

@@ -23,9 +23,10 @@ struct MiniPlayer: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(Format.dropLiveTag(player.title))
                             .font(.vz(.subheadline, .semibold))
-                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                        // At the largest sizes there is room for the title only.
-                        if compact {
+                            // The tab bar's accessory has a fixed height: one line there.
+                            .lineLimit(style == .accessory || !typeSize.isAccessibilitySize ? 1 : 2)
+                        // At the largest sizes (and beside the minimised tab bar) there is room for the title only.
+                        if compact || (style == .accessory && typeSize.isAccessibilitySize) {
                             EmptyView()
                         } else if player.isLive {
                             // The programme is the title; the station goes beside the badge.
@@ -129,7 +130,9 @@ struct MiniPlayer: View {
             }
         }
         // A bar this small grows only so far; long-press shows the large content viewer, and the player itself scales fully.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        // The accessory's height is the system's: there it stops at xxxLarge (long-press shows the
+        // large content viewer); the floating bar can grow a little more.
+        .dynamicTypeSize(...(style == .accessory ? DynamicTypeSize.xxxLarge : .accessibility2))
     }
 
     /// What VoiceOver adds after the title: the book or station, and how far along.
@@ -273,7 +276,8 @@ struct NowPlayingView: View {
             // The artwork's colour all the way down (lighter below), so the controls never sit on blank white.
             LinearGradient(colors: [tint.opacity(0.55), tint.opacity(0.22), tint.opacity(0.12)], startPoint: .top, endPoint: .bottom)
             DriftingGirih(color: tint, moving: player.isPlaying && !reduceMotion)
-                .mask(LinearGradient(colors: [.black, .black.opacity(0.4), .black.opacity(0.12)], startPoint: .top, endPoint: .bottom))
+                // The lattice stays behind the artwork and fades out before the text and controls.
+                .mask(LinearGradient(colors: [.black, .black.opacity(0.35), .clear], startPoint: .top, endPoint: .center))
         }
         .animation(.easeInOut(duration: 0.6), value: tint)
     }
@@ -392,6 +396,8 @@ struct NowPlayingView: View {
                 Text("−" + Format.clock(max(player.duration - shown, 0) / Double(player.rate)))
             }
             .font(.vz(.footnote, .medium))
+            // Equal-width digits, so the times do not wobble every second.
+            .monospacedDigit()
             .foregroundStyle(.primary.opacity(0.8))
             // Already in the scrubber's spoken value.
             .accessibilityHidden(true)
@@ -408,6 +414,9 @@ struct NowPlayingView: View {
             if !player.isLive {
                 control("backward.end.fill", label: "بخش قبلی", size: .title2, enabled: player.hasPrevious) { player.previous() }
                 skipControl(forward: false)
+            } else {
+                // Live: step through your stations, as the lock screen, car and AirPods do.
+                control("backward.end.fill", label: "شبکهٔ قبلی", size: .title2, enabled: true) { Task { await player.switchStation(by: -1) } }
             }
             Button {
                 Haptics.tap()
@@ -433,6 +442,8 @@ struct NowPlayingView: View {
             if !player.isLive {
                 skipControl(forward: true)
                 control("forward.end.fill", label: "بخش بعدی", size: .title2, enabled: player.hasNext) { player.next() }
+            } else {
+                control("forward.end.fill", label: "شبکهٔ بعدی", size: .title2, enabled: true) { Task { await player.switchStation(by: 1) } }
             }
         }
         .buttonStyle(.plain)
@@ -453,6 +464,7 @@ struct NowPlayingView: View {
 
     private func control(_ symbol: String, label: String, size: Font, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button {
+            guard enabled else { return }
             Haptics.tap()
             action()
         } label: {
@@ -461,14 +473,17 @@ struct NowPlayingView: View {
                 .frame(maxWidth: .infinity, minHeight: 60)
                 .contentShape(Rectangle())
         }
-        .disabled(!enabled)
+        // Not .disabled: VoiceOver would say "dimmed" in English. The state is said in Persian.
+        .allowsHitTesting(enabled)
         .opacity(enabled ? 1 : 0.3)
         .accessibilityLabel(label)
+        .accessibilityValue(enabled ? "" : "در دسترس نیست")
     }
 
     /// Four options in a row; at the largest text sizes, two rows of two.
     private var options: some View {
-        let layout = typeSize.isAccessibilitySize
+        // Two rows of two from xLarge on, before "زمان‌سنج خواب" would be cut.
+        let layout = typeSize >= .xLarge
             ? AnyLayout(GridLayoutTwoColumns())
             : AnyLayout(HStackLayout(spacing: 0))
         return layout {
@@ -941,7 +956,8 @@ private struct Scrubber: View {
                 }
             }
             .contentShape(Rectangle())
-            .gesture(
+            // Ahead of the cover's swipe-down, so fine scrubbing never closes the player.
+            .highPriorityGesture(
                 DragGesture(minimumDistance: 4)
                     .onChanged { drag in
                         if !dragging {

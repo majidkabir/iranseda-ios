@@ -30,6 +30,7 @@ struct RadioView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
             .readableWidth()
             .overlay {
                 if shown.isEmpty { NoResults(text: needle) }
@@ -216,10 +217,14 @@ struct ChannelView: View {
                     }
                 }
                 .id(current.id)
+                .transition(.opacity)
             } else {
                 ContentUnavailableView("چیزی برای نمایش نیست", systemImage: "tray")
             }
         }
+        // A soft crossfade between the station's views, and a selection tick.
+        .animation(.easeInOut(duration: 0.2), value: selected)
+        .sensoryFeedback(.selection, trigger: selected)
         // One page colour across the app: the grouped grey, with cards on it.
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle(channel.title)
@@ -247,7 +252,7 @@ struct LiveTab: View {
         Loader(load: { try await API.get(LiveInfo.self, url) }) { info in
             let on = channel.map { player.isOn(channel: $0.id) } ?? false
             // At the largest text sizes the picture steps back, so "پخش زنده" stays in view.
-            let side: CGFloat = typeSize.isAccessibilitySize ? 96 : (sizeClass == .regular ? 300 : 210)
+            let side: CGFloat = typeSize.isAccessibilitySize ? 96 : (sizeClass == .regular ? 300 : 180)
             // The schedule knows when a programme ends; the live info is read once.
             let title = Format.dropLiveTag(now?.programname ?? info.name)
             ScrollView {
@@ -347,6 +352,7 @@ struct LiveTab: View {
                 .padding(Theme.gutter)
                 .readableFrame(640)
             }
+            .modifier(SoftBottomEdge())
             .task {
                 // Read the schedule again each time a programme starts.
                 while !Task.isCancelled {
@@ -426,6 +432,7 @@ private struct ScheduleTab: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
                 .readableWidth()
                 .onAppear {
                     // Open at what is on now, not at midnight.
@@ -463,6 +470,7 @@ private struct ProgramsTab: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
                 .readableWidth()
             }
         }

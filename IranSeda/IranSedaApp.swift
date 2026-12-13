@@ -323,6 +323,8 @@ private struct AccessoryMiniPlayer: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     var body: some View {
         MiniPlayer(style: .accessory, compact: placement == .inline, open: open)
+            // A light wash under the glass, so rows scrolling behind never read through the title.
+            .background(Capsule().fill(Color(.systemBackground).opacity(0.5)))
     }
 }
 

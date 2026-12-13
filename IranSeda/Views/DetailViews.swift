@@ -64,6 +64,7 @@ struct DetailView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
             .contentMargins(.top, 4, for: .scrollContent)
             .modifier(TitleOnScroll(shown: $titleShown, threshold: wide ? -1 : 300))
             }
@@ -99,10 +100,17 @@ struct DetailView: View {
                 } label: {
                     // The button names what a tap will do: pause while playing, otherwise resume or play.
                     let label = on ? (player.isPlaying ? "مکث" : "ادامه") : (resumeAt != nil && !finished ? "ادامه" : "پخش")
-                    Label(label, systemImage: on && player.isPlaying ? "pause.fill" : "play.fill")
-                        .labelStyle(.titleAndIcon)
-                        .contentTransition(.symbolEffect(.replace))
-                        .frame(maxWidth: .infinity)
+                    if on && player.isBuffering {
+                        // Waiting for the stream: say so instead of a pause button that seems to do nothing.
+                        Label { Text("در حال اتصال…") } icon: { ProgressView().tint(.white) }
+                            .labelStyle(.titleAndIcon)
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        Label(label, systemImage: on && player.isPlaying ? "pause.fill" : "play.fill")
+                            .labelStyle(.titleAndIcon)
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(maxWidth: .infinity)
+                    }
                 }
                 .buttonStyle(ProminentButtonStyle())
                 .accessibilityAddTraits(.startsMediaSession)
@@ -139,7 +147,14 @@ struct DetailView: View {
                     .accessibilityHint(Format.fa(downloadable.count) + " بخش برای شنیدن بدون اینترنت")
                 }
             }
-            if let resumeAt, !finished, !on, detail.items.indices.contains(resumeAt) {
+            if on, let track = player.track {
+                // Playing: where you are, so the page still says it.
+                Text("در حال پخش: «" + (track.name.isEmpty ? detail.displayTitle : track.name) + "»")
+                    .font(.vz(.footnote))
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let resumeAt, !finished, detail.items.indices.contains(resumeAt) {
                 let track = detail.items[resumeAt]
                 let resumeRow = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
                 resumeRow {
@@ -274,7 +289,10 @@ struct HomeInfoView: View {
     let url: String
     let title: String
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var titleShown = false
+    /// An episode's own page, opened from its (i): pushed from the list, not from inside a row.
+    @State private var episodePage: EpisodePage?
 
     var body: some View {
         Loader(load: { try await API.get(HomeInfo.self, url) }) { info in
@@ -288,7 +306,8 @@ struct HomeInfoView: View {
                     VStack(spacing: 12) {
                         // Same hero art as a book's page: one size, radius and shadow for every page header.
                         Artwork(link: info.imageurl, title: "", symbol: "square.stack.3d.up.fill")
-                            .frame(width: 200, height: 200)
+                            // Smaller at the largest text sizes, so the play button stays in view.
+                            .frame(width: typeSize.isAccessibilitySize ? 96 : 200, height: typeSize.isAccessibilitySize ? 96 : 200)
                             .clipShape(RoundedRectangle(cornerRadius: 20))
                             .shadow(color: .black.opacity(0.2), radius: 18, y: 10)
                         Text(name).font(.display(.title2)).multilineTextAlignment(.center)
@@ -307,7 +326,7 @@ struct HomeInfoView: View {
                 }
 
                 if let episodesTab {
-                    LatestEpisodes(tab: episodesTab, seriesName: name)
+                    LatestEpisodes(tab: episodesTab, seriesName: name) { episodePage = $0 }
                 }
 
                 let others = tabs.filter { $0.id != episodesTab?.id }
@@ -328,9 +347,13 @@ struct HomeInfoView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
             .readableWidth()
             .contentMargins(.top, 4, for: .scrollContent)
             .modifier(TitleOnScroll(shown: $titleShown, threshold: 240))
+            .navigationDestination(item: $episodePage) { page in
+                LinkDestination(urlType: page.urlType, url: page.url, title: page.title)
+            }
             .navigationTitle(titleShown ? name : "")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { FavoriteButton(item: saved) }
@@ -352,9 +375,18 @@ struct HomeInfoView: View {
 }
 
 /// The first few episodes of a series, with a link to all of them.
+/// An episode page to push from a series.
+struct EpisodePage: Hashable, Identifiable {
+    var urlType: String
+    var url: String
+    var title: String
+    var id: String { url }
+}
+
 private struct LatestEpisodes: View {
     let tab: LinkTab
     let seriesName: String
+    let openPage: (EpisodePage) -> Void
     @EnvironmentObject private var nav: AppNav
     @EnvironmentObject private var player: Player
     private struct Row {
@@ -395,12 +427,13 @@ private struct LatestEpisodes: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(ProminentButtonStyle())
-                .accessibilityValue(target.title)
+                .accessibilityValue(target.title + (started != nil && !on ? "، " + Format.percent(Player.progress(for: targetItem) ?? 0) + " شنیده‌شده" : ""))
                 .accessibilityAddTraits(.startsMediaSession)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                Text((on ? "در حال پخش: «" : (started != nil ? "قسمت «" : (tab.type == "1" ? "تازه‌ترین قسمت: «" : "نخستین قسمت: «"))) + target.title + "»"
+                // The same wording as a book's page: "ادامه از «…»"، and how much is heard.
+                Text((on ? "در حال پخش: «" : (started != nil ? "ادامه از «" : (tab.type == "1" ? "تازه‌ترین قسمت: «" : "نخستین قسمت: «"))) + target.title + "»"
                      + (started != nil && !on ? "، " + Format.percent(Player.progress(for: targetItem) ?? 0) + " شنیده‌شده" : ""))
                     .font(.vz(.footnote))
                     .foregroundStyle(Theme.secondaryText)
@@ -421,45 +454,57 @@ private struct LatestEpisodes: View {
                 if row.play {
                     EpisodeRow(title: row.title, subtitle: row.subtitle, link: row.link)
                 } else {
-                    NavigationLink {
-                        LinkDestination(urlType: row.urlType, url: row.link, title: row.title)
-                    } label: {
-                        // An episode page: its picture, title and how far you got, like a book in Search.
-                        let item = SavedItem(kind: .detail, url: row.link, title: row.title, subtitle: seriesName, image: row.image)
-                        let done = Player.progress(for: item)
-                        let playing = player.isOn(item)
-                        HStack(spacing: 12) {
-                            Artwork(link: row.image, title: "", symbol: "headphones")
-                                .frame(width: 48, height: 48)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                                .overlay(alignment: .bottomLeading) {
-                                    // The episode on air in the player, marked as in every list.
-                                    if playing {
-                                        Image(systemName: "waveform")
-                                            .font(.system(size: 10, weight: .bold))
-                                            .waving(player.isPlaying)
-                                            .foregroundStyle(.white)
-                                            .frame(width: 22, height: 22)
-                                            .background(Theme.accentFill, in: Circle())
-                                            .offset(x: -4, y: 4)
-                                            .accessibilityHidden(true)
+                    // An episode plays on tap, as every episode list does; its page is behind (i) and the menu.
+                    let item = SavedItem(kind: .detail, url: row.link, title: row.title, subtitle: seriesName, image: row.image)
+                    let done = Player.progress(for: item)
+                    let playing = player.isOn(item)
+                    let page = EpisodePage(urlType: row.urlType, url: row.link, title: row.title)
+                    HStack(spacing: 12) {
+                        AsyncButton {
+                            if playing { player.toggle() } else { try await Playback.play(saved: item) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Artwork(link: row.image, title: "", symbol: "headphones")
+                                    .frame(width: 48, height: 48)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(row.title).font(.vz(.body, playing ? .semibold : .medium)).lineLimit(2)
+                                        .foregroundStyle(playing ? Color.accentColor : Color.primary)
+                                    if let done, done >= 0.99 {
+                                        Label("شنیده‌شده", systemImage: "checkmark.circle.fill")
+                                            .font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
+                                    } else if !row.subtitle.isEmpty {
+                                        Text(row.subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                                    }
+                                    if let done, done > 0.01, done < 0.99 {
+                                        RowProgress(value: done)
                                     }
                                 }
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(row.title).font(.vz(.body, playing ? .semibold : .medium)).lineLimit(2)
-                                    .foregroundStyle(playing ? Color.accentColor : Color.primary)
-                                if let done, done >= 0.99 {
-                                    Label("شنیده‌شده", systemImage: "checkmark.circle.fill")
-                                        .font(.vz(.caption)).foregroundStyle(Theme.secondaryText)
-                                } else if !row.subtitle.isEmpty {
-                                    Text(row.subtitle).font(.vz(.caption)).foregroundStyle(Theme.secondaryText).lineLimit(1)
-                                }
-                                if let done, done > 0.01, done < 0.99 {
-                                    RowProgress(value: done)
-                                }
+                                Spacer(minLength: 0)
+                                PlayGlyph(playing: player.isPlaying, active: playing)
                             }
+                            .contentShape(Rectangle())
                         }
-                        .frame(minHeight: 52)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(row.title)
+                        .accessibilityValue(playing ? (player.isPlaying ? "در حال پخش" : "متوقف")
+                                            : (done.map { $0 >= 0.99 ? "شنیده‌شده" : Format.percent($0) + " شنیده‌شده" } ?? ""))
+                        .accessibilityAddTraits(.startsMediaSession)
+                        .accessibilityAction(named: "صفحهٔ قسمت") { openPage(page) }
+
+                        Button { openPage(page) } label: {
+                            Image(systemName: "info.circle")
+                                .font(.title3)
+                                .foregroundStyle(Theme.secondaryText)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("صفحهٔ " + row.title)
+                    }
+                    .frame(minHeight: 52)
+                    .contextMenu {
+                        Button { openPage(page) } label: { Label("صفحهٔ قسمت", systemImage: "info.circle") }
                     }
                 }
             }
@@ -592,12 +637,15 @@ struct EpisodesView: View {
                             .replacingOccurrences(of: "ساعت ", with: "ساعت\u{00A0}")
                             .replacingOccurrences(of: "به مدت ", with: "به\u{00A0}مدت\u{00A0}")
                         let head = [common, when].filter { !$0.isEmpty }.joined(separator: "؛ ")
-                        if !head.isEmpty { Text(head) }
+                        if !head.isEmpty { ListHeader(text: head) }
                     } footer: {
                         Text(Format.fa(list.episodes.count) + " قسمت")
+                            .font(.vz(.footnote))
+                            .foregroundStyle(Theme.secondaryText)
                     }
                 }
                 .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
                 .readableWidth()
             }
         }
@@ -614,13 +662,16 @@ private struct HeroBlock<Actions: View>: View {
     @Binding var expanded: Bool
     @ViewBuilder let actions: () -> Actions
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var fullHeight: CGFloat = 0
     @State private var shownHeight: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 16) {
             Artwork(link: detail.cover, title: "", symbol: "headphones")
-                .frame(width: sizeClass == .regular ? 300 : 200, height: sizeClass == .regular ? 300 : 200)
+                // Smaller at the largest text sizes, so the play button stays on the first screen.
+                .frame(width: typeSize.isAccessibilitySize ? 96 : (sizeClass == .regular ? 300 : 200),
+                       height: typeSize.isAccessibilitySize ? 96 : (sizeClass == .regular ? 300 : 200))
                 .clipShape(RoundedRectangle(cornerRadius: 20))
                 .shadow(color: .black.opacity(0.2), radius: 18, y: 10)
             VStack(spacing: 6) {

@@ -67,11 +67,12 @@ struct WatchRoot: View {
             Text(player.failure ?? "")
         }
         .task { await prepareDemo() }
-        // Complication taps arrive as sedaplus://open?id=<saved item id>.
+        // Complication taps arrive as sedaplus://open?id=<saved item id>. They open the item (its
+        // player if it is loaded, else its page) and never start sound by themselves.
         .onOpenURL { url in
             guard let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value,
-                  let item = Library.shared.item(withID: id), item.kind != .home else { return }
-            Task { try? await nav.play { try await Playback.play(saved: item) } }
+                  let item = Library.shared.item(withID: id) else { return }
+            if player.isOn(item) { nav.showPlayer = true } else { nav.pendingPage = item }
         }
     }
 

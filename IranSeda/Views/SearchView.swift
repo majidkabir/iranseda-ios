@@ -89,6 +89,7 @@ struct SearchView: View {
                                         ForEach(stations) { channel in StationRow(channel: channel) { pageFor = channel.id } }
                                     }
                                     .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
                                     .navigationTitle("شبکه‌ها")
                                     .navigationBarTitleDisplayMode(.inline)
                                 } label: {
@@ -133,6 +134,7 @@ struct SearchView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
                 .readableWidth()
             }
         }
@@ -157,7 +159,7 @@ struct SearchView: View {
         }
         // Search a moment after typing stops, so each keystroke is not a request.
         .task(id: query) {
-            try? await Task.sleep(nanoseconds: 700_000_000)
+            try? await Task.sleep(nanoseconds: 350_000_000)
             if !Task.isCancelled { model.search(query) }
         }
         .onChange(of: model.isSearching) { _, searching in

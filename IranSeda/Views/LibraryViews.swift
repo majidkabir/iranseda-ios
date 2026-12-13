@@ -36,9 +36,9 @@ struct LibraryView: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("نمای کتابخانه", selection: $part) {
-                // Downloads in progress: "دانلودها ↓" while files arrive (the list itself shows how many).
-                ForEach(Part.allCases, id: \.self) { part in
-                    Text(part == .downloads && !downloads.active.isEmpty ? part.rawValue + " ↓" : part.rawValue)
+                                ForEach(Part.allCases, id: \.self) { part in
+                    // Plain names: the "در حال دانلود" section below says what is arriving.
+                    Text(part.rawValue)
                         .accessibilityLabel(part == .downloads && !downloads.active.isEmpty
                                             ? part.rawValue + "، " + Format.fa(downloads.active.count) + " فایل در حال دانلود" : part.rawValue)
                         .tag(part)
@@ -64,8 +64,8 @@ struct LibraryView: View {
                         .fontWeight(.semibold)
                 }
             } else {
-                // One quiet "…" in the same place on every segment, with what fits that segment.
-                ToolbarItem(placement: .topBarLeading) {
+                // One quiet "…" in the same place on every segment, grouped with the gear on one glass.
+                ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         switch part {
                         case .favorites:
@@ -87,11 +87,13 @@ struct LibraryView: View {
                     } label: {
                         Image(systemName: "ellipsis")
                     }
+                    .tint(.primary)
                     .accessibilityLabel("گزینه‌های " + part.rawValue)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                    .tint(.primary)
                     .accessibilityLabel("تنظیمات")
             }
         }
@@ -166,13 +168,14 @@ struct LibraryView: View {
                             ListHeader(text: group.title)
                         } footer: {
                             if editMode.isEditing {
-                                Text("برای جابه‌جا کردن، دستگیرهٔ کنار هر ردیف را بکشید.")
+                                FooterText("برای جابه‌جا کردن، دستگیرهٔ کنار هر ردیف را بکشید.")
                             }
                         }
                     }
                 }
             }
             .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
             .environment(\.editMode, $editMode)
             .readableWidth()
         }
@@ -192,6 +195,7 @@ struct LibraryView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
             .readableWidth()
         }
     }
@@ -207,7 +211,7 @@ struct LibraryView: View {
             let order = downloads.items.map(\.album).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
             List {
                 if !active.isEmpty {
-                    Section(header: ListHeader(text: "در حال دانلود")) {
+                    Section(header: ListHeader(text: "در حال دانلود، " + Format.fa(active.count))) {
                         ForEach(active) { item in
                             let fraction = downloads.progress[item.id] ?? 0
                             HStack(spacing: 12) {
@@ -249,11 +253,12 @@ struct LibraryView: View {
                 }
                 Section {
                 } footer: {
-                    Text(Format.fa(downloads.items.count) + " فایل، " + Format.bytes(downloads.totalBytes))
+                    FooterText(Format.fa(downloads.items.count) + " فایل، " + Format.bytes(downloads.totalBytes))
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
             .listStyle(.insetGrouped)
+            .modifier(SoftBottomEdge())
             .readableWidth()
         }
     }
@@ -487,7 +492,7 @@ struct SettingsView: View {
             } header: {
                 ListHeader(text: "پخش")
             } footer: {
-                Text("سرعت پیش‌فرض کتاب‌ها و برنامه‌ها؛ در پخش‌کننده هم می‌توانید آن را عوض کنید.")
+                FooterText("سرعت پیش‌فرض کتاب‌ها و برنامه‌ها؛ در پخش‌کننده هم می‌توانید آن را عوض کنید.")
             }
 
             Section {
@@ -496,7 +501,8 @@ struct SettingsView: View {
             } header: {
                 ListHeader(text: "دانلود")
             } footer: {
-                Text("دانلودها از اینترنت همراه استفاده نمی‌کنند؛ پخش آنلاین با هر اینترنتی کار می‌کند.")
+                FooterText(wifiOnly ? "دانلودها فقط با وای‌فای انجام می‌شوند؛ پخش آنلاین با هر اینترنتی کار می‌کند."
+                              : "دانلودها با اینترنت همراه هم انجام می‌شوند.")
             }
 
             // Once shown, the rows stay after clearing (showing ۰), rather than vanishing under the finger.
@@ -529,7 +535,7 @@ struct SettingsView: View {
             } header: {
                 ListHeader(text: "داده‌های ذخیره‌شده")
             } footer: {
-                Text("علاقه‌مندی‌ها، تاریخچه و محل توقف پخش از راه iCloud میان آیفون، آی‌پد و اپل واچ شما همگام می‌شوند. دانلودها فقط روی همین دستگاه‌اند.")
+                FooterText("علاقه‌مندی‌ها، تاریخچه و محل توقف پخش از راه iCloud میان آیفون، آی‌پد و اپل واچ شما همگام می‌شوند. دانلودها فقط روی همین دستگاه‌اند.")
             }
 
             Section {
@@ -541,10 +547,11 @@ struct SettingsView: View {
             } header: {
                 ListHeader(text: "درباره")
             } footer: {
-                Text("این برنامه (\u{2068}Seda+\u{2069}) غیررسمی و متن‌باز است. صداها و تصویرها از سرویس عمومی ایران‌صدا می‌آیند و از آنِ صاحبانشان‌اند.")
+                FooterText("این برنامه (\u{2068}Seda+\u{2069}) غیررسمی و متن‌باز است. صداها و تصویرها از سرویس عمومی ایران‌صدا می‌آیند و از آنِ صاحبانشان‌اند.")
             }
         }
         .readableWidth()
+        .modifier(SoftBottomEdge())
         .navigationTitle("تنظیمات")
         .adaptiveLargeTitle()
         .task {

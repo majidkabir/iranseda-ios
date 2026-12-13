@@ -94,6 +94,7 @@ struct HomeView: View {
             if let channel = channels?.first(where: { $0.id == id }) { ChannelView(channel: channel) }
         }
         .navigationTitle("خانه")
+        .modifier(SoftBottomEdge())
         .adaptiveLargeTitle()
     }
 
@@ -129,9 +130,17 @@ struct HubGrid: View {
         // One column at the largest text sizes, so tiles keep one height and names stay whole.
         let columns = typeSize.isAccessibilitySize ? [GridItem(.flexible())]
             : [GridItem(.adaptive(minimum: sizeClass == .regular ? 220 : 150), spacing: 12)]
-        LazyVGrid(columns: columns, spacing: 12) {
-            ForEach(hubs) { hub in
-                NavigationLink { HubView(hub: hub) } label: { HubTile(hub: hub) }
+        // On a phone, an odd last tile spans the row instead of sitting alone beside a gap.
+        let odd = sizeClass != .regular && !typeSize.isAccessibilitySize && hubs.count % 2 == 1
+        VStack(spacing: 12) {
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(odd ? Array(hubs.dropLast()) : hubs) { hub in
+                    NavigationLink { HubView(hub: hub) } label: { HubTile(hub: hub) }
+                        .buttonStyle(.plain)
+                }
+            }
+            if odd, let last = hubs.last {
+                NavigationLink { HubView(hub: last) } label: { HubTile(hub: last) }
                     .buttonStyle(.plain)
             }
         }
@@ -400,6 +409,8 @@ struct KhatamStar: Shape {
 
 struct HubTile: View {
     let hub: Hub
+    /// Room for a two-line name at the current text size.
+    @ScaledMetric(relativeTo: .body) private var tileHeight: CGFloat = 80
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -417,16 +428,15 @@ struct HubTile: View {
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            // One line at normal sizes, so every tile keeps one height; a long name shrinks a little
-            // before it would ever be cut. Full names wrap at the largest sizes.
+            // Up to two lines, never shrunk or cut; every tile has the two-line height, so rows match.
             Text(hub.title)
                 .font(.vz(.body, .semibold))
-                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.72)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: typeSize.isAccessibilitySize ? 68 : tileHeight, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Theme.corner))
         .contentShape(RoundedRectangle(cornerRadius: Theme.corner))
     }
@@ -611,6 +621,7 @@ private struct FeedContent: View {
         }
         // The same grouped grey as Home and the other pages.
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .modifier(SoftBottomEdge())
         .swipeHost()
         .task(id: containers.count) { await preloadBanners() }
     }

@@ -41,6 +41,15 @@ struct ListHeader: View {
     }
 }
 
+/// A list footer at 4.5:1, in the app's face.
+struct FooterText: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(.vz(.footnote)).foregroundStyle(Theme.secondaryText)
+    }
+}
+
 /// Segments at normal text sizes; a menu showing the current choice at the largest sizes, where
 /// segment labels could only be cut off.
 struct SegmentedOrMenu: ViewModifier {

@@ -341,10 +341,12 @@ struct PlayGlyph: View {
     var live = false
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 34
     @Environment(\.asyncBusy) private var busy
+    @ObservedObject private var player = Player.shared
 
     var body: some View {
         Group {
-            if busy {
+            // A spinner while it starts, and while the active item waits for data.
+            if busy || (active && player.isBuffering) {
                 ProgressView()
                     .frame(width: size, height: size)
                     .background(Theme.accentSoft, in: Circle())

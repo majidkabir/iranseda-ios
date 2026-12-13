@@ -59,14 +59,24 @@ struct SavedDestination: View {
 struct PlaySavedButton: View {
     let item: SavedItem
     @EnvironmentObject private var nav: WatchNav
+    @EnvironmentObject private var player: Player
 
     var body: some View {
         AsyncButton {
             try await nav.play { try await Playback.play(saved: item) }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                ItemRow(image: item.image, title: item.title, subtitle: item.subtitle,
-                        symbol: item.artSymbol)
+                HStack(spacing: 6) {
+                    ItemRow(image: item.image, title: item.title, subtitle: item.subtitle,
+                            symbol: item.artSymbol)
+                    // A play cue: this row plays on tap, unlike rows that open a list.
+                    let on = player.isOn(item)
+                    Image(systemName: on ? "waveform" : "play.fill")
+                        .font(.system(size: on ? 15 : 13, weight: .bold))
+                        .waving(on && player.isPlaying)
+                        .foregroundStyle(Theme.accentText)
+                        .accessibilityHidden(true)
+                }
                 if let done = Player.progress(for: item), done > 0, done < 0.99 {
                     ProgressLine(value: done).frame(height: 3)
                 }
@@ -151,14 +161,14 @@ struct StationRow: View {
             if on { nav.showPlayer = true } else { try await nav.play { try await Playback.playLive(channel) } }
         } label: {
             HStack(spacing: 6) {
-                ItemRow(image: channel.logo, title: channel.title, subtitle: channel.name,
+                ItemRow(image: channel.logo, title: channel.title, subtitle: Format.dropLiveTag(channel.name),
                         symbol: "dot.radiowaves.left.and.right", round: true)
-                if on {
-                    Image(systemName: "waveform")
-                        .waving(player.isPlaying)
-                        .foregroundStyle(Color.accentColor)
-                        .accessibilityLabel("در حال پخش")
-                }
+                // A play cue says "tap plays"; it becomes the waveform once on air.
+                Image(systemName: on ? "waveform" : "play.fill")
+                    .font(.system(size: on ? 15 : 13, weight: .bold))
+                    .waving(on && player.isPlaying)
+                    .foregroundStyle(Theme.accentText)
+                    .accessibilityLabel(on ? "در حال پخش" : "")
             }
         }
         .swipeActions(edge: .trailing) {
@@ -1100,7 +1110,7 @@ private struct NowPlayingButton: ViewModifier {
                         Image(systemName: "waveform")
                             .waving(player.isPlaying)
                     }
-                    .accessibilityLabel("در حال پخش: " + Format.dropLiveTag(player.title))
+                    .accessibilityLabel((player.isPlaying ? "در حال پخش: " : "متوقف: ") + Format.dropLiveTag(player.title))
                 }
             }
         }
@@ -1134,7 +1144,7 @@ private struct WatchSeriesPlay: View {
                         Label(on ? "در حال پخش" : (started != nil ? "ادامه" : (tab.type == "1" ? "تازه‌ترین قسمت" : "شروع شنیدن")),
                               systemImage: on ? "waveform" : "play.fill")
                             .font(.vz(.headline))
-                        Text(target.title).font(.vz(.caption2)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(target.title).font(.vz(.caption2)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                     }
                 }
                 .listItemTint(Theme.accentFill)

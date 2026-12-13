@@ -30,6 +30,8 @@ struct SedaWidgetView: View {
     private var fill: Color { renderingMode == .fullColor ? accent : Color.primary.opacity(0.15) }
 
     private let accent = Color(red: 0.04, green: 0.48, blue: 0.34)
+    @Environment(\.colorScheme) private var scheme
+    private var labelGreen: Color { scheme == .dark ? Color(red: 0.24, green: 0.86, blue: 0.59) : accent }
 
     var body: some View {
         Group {
@@ -196,7 +198,9 @@ struct SedaWidgetView: View {
             Spacer(minLength: 0)
             Text(entry.isStation ? "پخش زنده" : "ادامهٔ شنیدن")
                 .font(.vz(.caption2, .semibold))
-                .foregroundStyle(accent)
+                // Deep green on white, mint on black: 4.5:1 either way.
+                .foregroundStyle(labelGreen)
+                .widgetAccentable()
             Text(entry.title).font(.vz(.subheadline, .semibold)).lineLimit(2)
             if !entry.subtitle.isEmpty {
                 Text(entry.subtitle).font(.vz(.caption2)).foregroundStyle(.secondary).lineLimit(1)

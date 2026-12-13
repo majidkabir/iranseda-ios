@@ -85,7 +85,8 @@ private struct PlayerControls: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if player.isLive {
-                LiveBadge(compact: true)
+                // White on red: red text alone is lost on the station's crimson.
+                LiveBadge(compact: true, filled: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 WatchLiveNow()
                     .frame(maxWidth: .infinity, alignment: .leading)
